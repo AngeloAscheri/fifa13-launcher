@@ -1,4 +1,4 @@
-; Instalador de Windows: un solo .exe. Pide el código, encuentra el juego, deja el acceso en el escritorio y abre el launcher,
+; Instalador de Windows: un solo .exe. Encuentra el juego, deja el acceso en el escritorio y abre el launcher,
 ; que baja el parche. No pide permisos de administrador (solo si el juego está en Archivos de programa).
 ;   makensis -DORIGEN=<carpeta con todo> -DSALIDA=<archivo.exe> instalador.nsi
 Unicode true
@@ -21,16 +21,13 @@ UninstallCaption "Desinstalar ${NOMBRE}"
 MiscButtonText "Atrás" "Siguiente" "Cancelar" "Cerrar"
 InstallButtonText "Instalar"
 LoadLanguageFile "${NSISDIR}\Contrib\Language files\SpanishInternational.nlf"
-Page custom PaginaCodigo SalirCodigo
+Page custom PaginaInicio
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
-Var Campo
-Var Codigo
 !define MOTOR '"$INSTDIR\bin\python\python.exe" -X utf8 "$INSTDIR\bin\motor.py"'
 
 Function .onInit
-  ReadEnvStr $Codigo FIFA13H_CODIGO          ; para las pruebas (/S)
   InitPluginsDir
   System::Call 'kernel32::CreateMutexW(p 0, i 1, w "fifa13-historicos-instalador") p .r1 ?e'
   Pop $0
@@ -39,34 +36,18 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Function PaginaCodigo
-  ${If} ${FileExists} "$INSTDIR\config\restic-clave"      ; ya se instaló antes: no hace falta el código
-    Abort
-  ${EndIf}
+Function PaginaInicio
   nsDialogs::Create 1018
   Pop $0
   CreateFont $1 "$(^Font)" 14 700
   ${NSD_CreateLabel} 0 0 100% 16u "${NOMBRE}"
   Pop $0
   SendMessage $0 ${WM_SETFONT} $1 1
-  ${NSD_CreateLabel} 0 24u 100% 20u "Instala el parche en tu FIFA 13 y después lo mantiene actualizado."
+  ${NSD_CreateLabel} 0 26u 100% 20u "Instala el parche en tu FIFA 13 y después lo mantiene actualizado."
   Pop $0
-  ${NSD_CreateLabel} 0 50u 100% 10u "Pegá el código que te pasaron:"
+  ${NSD_CreateLabel} 0 52u 100% 20u "La primera vez baja unos 8 GB. Cerrá FIFA 13 si lo tenés abierto."
   Pop $0
-  ${NSD_CreateText} 0 63u 60% 14u "$Codigo"
-  Pop $Campo
-  ${NSD_CreateLabel} 0 90u 100% 20u "Cerrá FIFA 13 si lo tenés abierto."
-  Pop $0
-  ${NSD_SetFocus} $Campo
   nsDialogs::Show
-FunctionEnd
-
-Function SalirCodigo
-  ${NSD_GetText} $Campo $Codigo
-  ${If} $Codigo == ""
-    MessageBox MB_ICONEXCLAMATION "Falta el código."
-    Abort
-  ${EndIf}
 FunctionEnd
 
 Section "Instalar"
@@ -78,12 +59,10 @@ Section "Instalar"
   System::Call 'kernel32::SetEnvironmentVariableW(w "FIFA13H_BASE", w "$INSTDIR")'
 
   ${IfNot} ${FileExists} "$INSTDIR\config\restic-clave"
-    ; el código va por el entorno, no por la línea de órdenes (podría traer comillas)
-    System::Call 'kernel32::SetEnvironmentVariableW(w "FIFA13H_CODIGO", w "$Codigo")'
-    nsExec::Exec '${MOTOR} codigo entorno'
+    nsExec::Exec '${MOTOR} llaves'
     Pop $0
     ${If} $0 != 0
-      MessageBox MB_ICONSTOP "El código no es correcto. Copialo tal cual te lo pasaron y volvé a abrir el instalador."
+      MessageBox MB_ICONSTOP "El instalador está incompleto. Bajalo de nuevo."
       SetErrorLevel 1
       Quit
     ${EndIf}

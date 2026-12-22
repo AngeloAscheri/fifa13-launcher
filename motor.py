@@ -6,7 +6,7 @@
     motor.py sembrar        primera vez: arma el espejo con los archivos del parche ya instalado (reflink), así
                             restic no vuelve a bajar los 8 GB
     motor.py ajustes:auto|fijo:ANCHO:ALTO:CALIDAD:MSAA:VSYNC:COMPLETA   escribe los gráficos en fifasetup.ini (lo llama el launcher)
-    motor.py codigo CODIGO     descifra llaves.cif con el código de invitación y deja las llaves en config/
+    motor.py llaves            deja en config/ las llaves de solo lectura que vienen con el instalador (llaves.cif)
     motor.py buscar-juego [fifa13.exe]   Windows: encuentra el juego y lo anota (0 bien, 2 no está, 3 otra versión, 4 sin permiso)
     motor.py estado         muestra todo en texto, para una persona
     motor.py lutris poner|quitar   agrega/saca el launcher como "script antes de lanzar" de FIFA 13 en Lutris
@@ -44,7 +44,7 @@ BIN, CFG, ESPEJO = BASE / "bin", BASE / "config", BASE / "espejo"
 RAIZ = ESPEJO / "fifa13-historicos"
 HOST = "fifa13-historicos"
 LOG = BASE / "motor.log"
-VERSION_LAUNCHER = 4          # subirla con cada cambio del launcher: una versión del parche con uno más viejo no lo pisa
+VERSION_LAUNCHER = 5          # subirla con cada cambio del launcher: una versión del parche con uno más viejo no lo pisa
 PARA_PERSONA = False          # configurar-windows: el avance en una línea de texto en vez de órdenes para el launcher
 
 
@@ -327,8 +327,9 @@ def limpiar_viejos():
             pass
 
 
-# ---------------------------------------------------------------- código de invitación
-# llaves.cif es público (va en el instalador): sin el código no se puede leer. scrypt da la clave y la máscara; HMAC comprueba.
+# ---------------------------------------------------------------- llaves del instalador
+# llaves.cif trae las llaves de solo lectura y su código: cualquiera que tenga el instalador puede bajar el parche (decisión del
+# usuario, 2026-12-22). Va enmascarado solo para que no quede escrito tal cual; no es un secreto.
 def normalizar_codigo(c: str) -> bytes:
     c = "".join(x for x in c.upper() if x.isalnum())
     return c.translate(str.maketrans("OIL", "011")).encode()
@@ -348,10 +349,11 @@ def descifrar_llaves(cif: dict, codigo: str) -> dict | None:
     return json.loads(bytes(a ^ b for a, b in zip(datos, k[32:])))
 
 
-def cmd_codigo(codigo: str) -> int:
-    llaves = descifrar_llaves(json.loads((Path(__file__).resolve().parent / "llaves.cif").read_text()), codigo)
+def cmd_llaves() -> int:
+    cif = json.loads((Path(__file__).resolve().parent / "llaves.cif").read_text())
+    llaves = descifrar_llaves(cif, cif["codigo"])
     if not llaves:
-        print("El código no es correcto.")
+        print("El instalador está incompleto: bajalo de nuevo.")
         return 1
     CFG.mkdir(parents=True, exist_ok=True)
     for f in ("b2.env", "restic-clave"):
@@ -685,8 +687,8 @@ def main():
             cmd_ajustes(cmd[8:])
         elif cmd == "sembrar":
             cmd_sembrar()
-        elif cmd == "codigo" and len(sys.argv) > 2:
-            sys.exit(cmd_codigo(os.environ.get("FIFA13H_CODIGO", "") if sys.argv[2] == "entorno" else sys.argv[2]))
+        elif cmd == "llaves":
+            sys.exit(cmd_llaves())
         elif cmd == "desinstalar" and WINDOWS:
             sys.exit(cmd_desinstalar())
         elif cmd == "buscar-juego" and WINDOWS:

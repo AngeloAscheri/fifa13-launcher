@@ -2,12 +2,12 @@
 
 Instala el parche en tu FIFA 13 y lo mantiene actualizado.
 
-Necesitás el FIFA 13 ya instalado (versión 1.7), 19 GB libres y el código que te pasé.
+Necesitás el FIFA 13 ya instalado (versión 1.7) y 19 GB libres.
 
 ## Windows
 
 1. Bajá el **[instalador](../../releases/latest/download/FIFA13-Historicos-Instalador.exe)** y abrilo.
-2. Pegá el código y tocá *Instalar*.
+2. Tocá *Instalar*.
 
 Listo. Baja unos 8 GB, así que la primera vez tarda. Cuando termina abre el juego.
 
@@ -23,7 +23,7 @@ Con el FIFA 13 en Lutris, pegá esto en una terminal:
 curl -fsSL https://raw.githubusercontent.com/AngeloAscheri/fifa13-launcher/main/instalar.sh | bash
 ```
 
-Te pide el código y hace el resto. Después abrí el juego como siempre.
+Eso hace todo. Después abrí el juego como siempre.
 
 ## Joysticks: ponelo en Steam
 
