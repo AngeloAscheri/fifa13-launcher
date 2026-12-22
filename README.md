@@ -1,40 +1,57 @@
-# Launcher de FIFA 13 Históricos
+# FIFA 13 Históricos
 
-Busca actualizaciones del parche antes de abrir FIFA 13, las instala y abre el juego. Funciona en Linux (Lutris, también en el
-modo juego de Steam) y en Windows, con mando o teclado.
+Con esto instalás el parche y lo mantenés actualizado. Abrís el launcher, se fija si hay algo nuevo, lo baja y abre el juego.
 
-Acá está **solo el launcher**. No incluye el juego ni el parche, y necesita unas **llaves privadas** que se piden al autor.
+**[Descargar la última versión](../../releases/latest)**
 
-## Instalar (una sola vez)
-Hace falta FIFA 13 1.7 ya instalado y unos 14 GB libres. FIFA 13 tiene que estar cerrado.
+Antes de empezar necesitás:
+- El FIFA 13 instalado (versión 1.7).
+- 14 GB libres. La primera vez baja unos 8 GB.
+- La carpeta `llaves`, que te la paso yo por privado. No la compartas.
 
-**Windows**
-1. Bajar `FIFA13-Launcher-Windows.zip` de [la última release](../../releases/latest) y extraerlo entero.
-2. Poner la carpeta `llaves` (con `b2.env` y `restic-clave`) adentro, al lado de `CONFIGURAR.bat`.
-3. Doble clic en `CONFIGURAR.bat`. Si no encuentra el juego: `CONFIGURAR.bat "D:\ruta\a\Game"`.
-4. Abrir el juego con **FIFA 13 Historicos** del escritorio.
+## Windows 11
 
-**Linux (Lutris)**
-1. Bajar `FIFA13-Launcher-Linux.tar.gz` de [la última release](../../releases/latest) y extraerlo.
-2. Poner la carpeta `llaves` adentro, al lado de `configurar.sh`.
-3. `bash configurar.sh`. Si no encuentra el juego, escribir la ruta de la carpeta `Game` (la que tiene `fifa13.exe`) en
-   `~/.local/share/fifa13-historicos/config/juego` y repetir.
-4. Abrir el juego como siempre.
+1. Bajá `FIFA13-Launcher-Windows.zip` y extraelo (clic derecho, *Extraer todo*).
+2. Poné la carpeta `llaves` adentro, al lado de `CONFIGURAR.bat`.
+3. Con el FIFA cerrado, doble clic en `CONFIGURAR.bat` y esperá a que termine.
+4. Listo. Te queda **FIFA 13 Historicos** en el escritorio, abrilo siempre desde ahí.
 
-Si el parche ya estaba instalado, baja solo lo que cambió. Si no, la primera vez baja unos 8 GB.
+Si Windows te muestra un cartel azul, tocá *Más información* y *Ejecutar de todas formas*.
 
-## Usar
-- Con versión nueva: **A** (o Enter) actualiza, **B** juega sin actualizar.
-- Al día: el juego abre solo a los 3 segundos.
-- El launcher se actualiza solo con cada versión del parche.
+Si no encuentra el juego, abrí una terminal en esa carpeta y pasale la ruta: `.\CONFIGURAR.bat "D:\Juegos\FIFA 13\Game"`
 
-## Problemas
-- Registros: `motor.log` y `launcher.log`, en `~/.local/share/fifa13-historicos/` o `%LOCALAPPDATA%\fifa13-historicos\`.
-- Linux, saltear el launcher: crear el archivo `~/.local/share/fifa13-historicos/sin-launcher`.
-- Linux, sacarlo: `python3 ~/.local/share/fifa13-historicos/bin/motor.py lutris quitar`.
+## Linux
 
-## Componentes de terceros
-Los paquetes incluyen [restic](https://github.com/restic/restic) (BSD 2-Clause); el de Windows, además,
-[SDL2](https://libsdl.org) (zlib) y [Python](https://python.org) (PSF). Las letras son Noto Sans (SIL OFL).
+El FIFA 13 tiene que estar en Lutris.
 
-Proyecto de aficionados, sin relación con EA Sports ni FIFA.
+1. Bajá `FIFA13-Launcher-Linux.tar.gz` y extraelo.
+2. Poné la carpeta `llaves` adentro, al lado de `configurar.sh`.
+3. Con el FIFA cerrado, abrí una terminal en esa carpeta y corré `bash configurar.sh`
+4. Listo. Abrí el juego como siempre y el launcher aparece solo.
+
+## Agregalo a Steam
+
+Te lo recomiendo por los joysticks: Steam reconoce casi cualquiera (PlayStation, Xbox, Switch, genéricos) y te ahorrás configurarlos.
+
+**En Windows:** en Steam andá a *Juegos > Agregar un juego que no es de Steam*, tocá *Examinar*, pegá esto y dale a *Abrir*:
+
+`%LOCALAPPDATA%\fifa13-historicos\bin\fifa13-launcher.exe`
+
+**En Linux:** en Lutris, clic derecho en FIFA 13 y *Crear acceso directo de Steam*. Reiniciá Steam.
+
+Después abrilo siempre desde Steam. Si el joystick no responde, clic derecho en el juego, *Propiedades > Mando* y activá *Steam Input*.
+
+## Botones
+
+| Joystick | Teclado | |
+|---|---|---|
+| A | Enter | Actualizar o jugar |
+| B | Esc | Jugar sin actualizar |
+| Y | G | Gráficos: resolución, calidad, bordes, vsync |
+
+## Si algo falla
+
+Mandame los archivos `motor.log` y `launcher.log`. Están en `%LOCALAPPDATA%\fifa13-historicos` (Windows) o en `~/.local/share/fifa13-historicos` (Linux).
+
+---
+Acá está solo el launcher, no el juego ni el parche. Usa [restic](https://github.com/restic/restic), [SDL2](https://libsdl.org), [Python](https://python.org) y la letra Noto Sans. Proyecto de aficionados, sin relación con EA ni FIFA.

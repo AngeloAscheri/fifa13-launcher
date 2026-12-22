@@ -5,6 +5,7 @@
     motor.py actualizar     baja lo que cambió e instala (PROGRESO n texto ... LISTO | ERROR texto)
     motor.py sembrar        primera vez: arma el espejo con los archivos del parche ya instalado (reflink), así
                             restic no vuelve a bajar los 8 GB
+    motor.py ajustes:auto|fijo:ANCHO:ALTO:CALIDAD:MSAA:VSYNC:COMPLETA   escribe los gráficos en fifasetup.ini (lo llama el launcher)
     motor.py estado         muestra todo en texto, para una persona
     motor.py lutris poner|quitar   agrega/saca el launcher como "script antes de lanzar" de FIFA 13 en Lutris
                             (el acceso de Steam no se toca: sigue abriendo el mismo juego de Lutris)
@@ -118,8 +119,93 @@ def ruta_en_snap(s: dict, rel: str) -> str:
     return "/" + Path(s["paths"][0]).name + "/" + rel
 
 
+# ---------------------------------------------------------------- gráficos (fifasetup.ini de la carpeta Documentos)
+# Valores del configurador original (fifaconfig.exe): calidad 0-3, MSAA 0/2/4, vsync 0 no, 1 sí, 2 la mitad de los Hz.
+AJUSTES = {"RESOLUTIONWIDTH": 1280, "RESOLUTIONHEIGHT": 720, "RENDERINGQUALITY": 3, "MSAA_LEVEL": 0, "WAITFORVSYNC": 1, "FULLSCREEN": 1}
+
+
+def documentos_windows() -> Path:
+    import ctypes
+    buf = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf)      # Documentos, también si está en OneDrive
+    return Path(buf.value)
+
+
+def ruta_ini() -> Path | None:
+    """fifasetup.ini del juego, sin recorrer el disco (se llama en cada arranque)."""
+    if WINDOWS:
+        f = documentos_windows() / "FIFA 13/fifasetup.ini"
+        return f if f.exists() else None
+    import yaml
+    mod = modulo_instalador()
+    elegido = Path((CFG / "juego").read_text().strip()) if (CFG / "juego").exists() else None
+    casos = [(c, mod.carpeta_de_config(c)) for c in mod.configs_lutris(elegido)]
+    if len(casos) > 1:                       # varios FIFA 13 en Lutris: el que tiene el parche
+        casos = [x for x in casos if (x[1] / mod.MANIFEST).exists()] or casos
+    prefijos = []
+    for cfg, juego in casos:
+        p = ((yaml.safe_load(cfg.read_text()) or {}).get("game") or {}).get("prefix")
+        prefijos += [Path(p).expanduser()] if p else []
+        prefijos += [x.parent for x in juego.parents if x.name == "drive_c"]
+    if elegido and not casos:
+        prefijos += [x.parent for x in elegido.parents if x.name == "drive_c"]
+    inis = {f.resolve() for p in prefijos for d in ("drive_c", "pfx/drive_c") for f in p.glob(d + "/users/*/Documents/FIFA 13/fifasetup.ini")}
+    return max(inis, key=lambda f: f.stat().st_mtime) if inis else None
+
+
+def leer_ini(ini: Path) -> dict:
+    v = dict(AJUSTES)
+    for linea in ini.read_text(encoding="latin-1").splitlines():
+        k, _, x = linea.partition("=")
+        if k.strip() in v and x.strip().isdigit():
+            v[k.strip()] = int(x)
+    return v
+
+
+def orden_ajustes():
+    """Una línea AJUSTES con lo que hay hoy. Si algo falla, el launcher no muestra los gráficos y sigue."""
+    try:
+        ini = ruta_ini()
+        if ini:
+            orden("AJUSTES", "auto" if (CFG / "resolucion-auto").exists() else "fijo", *leer_ini(ini).values())
+    except (Exception, SystemExit) as e:  # noqa: BLE001
+        log(f"ajustes: {e!r}")
+
+
+def cmd_ajustes(texto: str):
+    modo, *nums = texto.split(":")
+    v = dict(zip(AJUSTES, (int(x) for x in nums), strict=True))
+    if (modo not in ("auto", "fijo") or not 640 <= v["RESOLUTIONWIDTH"] <= 7680 or not 480 <= v["RESOLUTIONHEIGHT"] <= 4320
+            or v["RENDERINGQUALITY"] not in range(4) or v["MSAA_LEVEL"] not in (0, 2, 4) or v["WAITFORVSYNC"] not in range(3)
+            or v["FULLSCREEN"] not in (0, 1)):
+        raise ValueError(f"ajustes inválidos: {texto}")
+    ini = ruta_ini()
+    if not ini:
+        raise RuntimeError("no encuentro fifasetup.ini")
+    crudo = ini.read_bytes().decode("latin-1")
+    fin = "\r\n" if "\r\n" in crudo else "\n"
+    faltan, salida = dict(v), []
+    for linea in crudo.splitlines():
+        k = linea.partition("=")[0].strip()
+        salida.append(f"{k} = {faltan.pop(k)}" if k in faltan else linea)      # lo demás (controles, voz...) queda igual
+    salida += [f"{k} = {x}" for k, x in faltan.items()]
+    bak = ini.with_name(ini.name + ".antes-launcher")
+    if not bak.exists():
+        shutil.copy2(ini, bak)
+    tmp = ini.with_name(ini.name + ".nuevo")
+    tmp.write_bytes((fin.join(salida) + fin).encode("latin-1"))
+    os.replace(tmp, ini)
+    marca = CFG / "resolucion-auto"
+    if modo == "auto":
+        marca.touch()
+    else:
+        marca.unlink(missing_ok=True)
+    log(f"gráficos: {modo} {v} en {ini}")
+
+
 def cmd_comprobar():
     limpiar_viejos()
+    orden_ajustes()
     orden("LOCAL", version_local())
     try:
         s = ultima()
@@ -290,7 +376,7 @@ def cmd_actualizar():
     return 1
 
 
-def instalador():
+def modulo_instalador():
     """El instalador.py que vino con el launcher (bin/) o, si no, el del espejo."""
     import importlib.util
     inst = Path(__file__).resolve().parent / "instalador.py"
@@ -299,6 +385,11 @@ def instalador():
     spec = importlib.util.spec_from_file_location("instalador", inst)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
+
+
+def instalador():
+    mod = modulo_instalador()
     juego_arg = (CFG / "juego").read_text().strip() if (CFG / "juego").exists() else None
     return mod, mod.resolver_juego(juego_arg)
 
@@ -437,6 +528,8 @@ def main():
             cmd_comprobar()
         elif cmd == "actualizar":
             sys.exit(cmd_actualizar())
+        elif cmd.startswith("ajustes:"):
+            cmd_ajustes(cmd[8:])
         elif cmd == "sembrar":
             cmd_sembrar()
         elif cmd == "estado":

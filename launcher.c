@@ -6,7 +6,9 @@
  * una orden por línea:
  *   LOCAL <v>   REMOTO <v>   NOVEDAD <texto>   TAMANO <bytes>
  *   ALDIA | NUEVA | SINRED | ERROR <texto>            (fin de "comprobar")
+ *   AJUSTES auto|fijo <ancho> <alto> <calidad 0-3> <msaa 0|2|4> <vsync 0-2> <pantalla completa 0|1>   (al empezar "comprobar")
  *   PROGRESO <0-100> <texto>   LISTO   ERROR <texto>  (durante "actualizar")
+ * Gráficos (botón Y): al salir, si algo cambió, corre "<motor> ajustes:auto|fijo:<ancho>:<alto>:...", que lo escribe en fifasetup.ini.
  * Siempre termina con código 0: después de él, Lutris abre el juego pase lo que pase.
  * En Windows no hay Lutris: sin "--", usa <base>/bin/python/python.exe con motor.py (base = la carpeta de arriba de la del .exe) y al
  * terminar abre él mismo el juego de <base>/config/juego y espera a que se cierre (para que Steam lo vea abierto).
@@ -41,6 +43,7 @@
 
 /* ------------------------------------------------------------------ SDL2 mínimo (ABI estable de SDL 2.x) */
 typedef struct { int x, y, w, h; } Rect;
+typedef struct { uint32_t formato; int w, h, hz; void *datos; } Modo;
 typedef union { uint32_t type; uint8_t raw[56]; } Evento;
 #define INIT_VIDEO 0x20u
 #define INIT_JOYSTICK 0x200u
@@ -59,7 +62,9 @@ typedef union { uint32_t type; uint8_t raw[56]; } Evento;
 #define EV_MOUSEDOWN 0x401
 #define EV_JOYBUTTONDOWN 0x603
 #define EV_JOYADDED 0x605
-#define EV_CBUTTONDOWN 0x650
+#define EV_JOYHAT 0x602
+#define EV_CAXIS 0x650
+#define EV_CBUTTONDOWN 0x651
 #define EV_CADDED 0x653
 #define EV_FINGERDOWN 0x700
 
@@ -87,6 +92,10 @@ static struct {
     int (*IsGameController)(int);
     void *(*GameControllerOpen)(int);
     void *(*JoystickOpen)(int);
+    int (*GetWindowDisplayIndex)(void *);
+    int (*GetDesktopDisplayMode)(int, Modo *);
+    int (*GetNumDisplayModes)(int);
+    int (*GetDisplayMode)(int, int, Modo *);
     void (*Delay)(uint32_t);
     int (*ShowCursor)(int);
     void (*DestroyRenderer)(void *);
@@ -116,6 +125,8 @@ static int cargar_sdl(void) {
     F(SetTextureColorMod, "SetTextureColorMod") F(SetTextureAlphaMod, "SetTextureAlphaMod")
     F(RenderCopy, "RenderCopy") F(PollEvent, "PollEvent") F(NumJoysticks, "NumJoysticks")
     F(IsGameController, "IsGameController") F(GameControllerOpen, "GameControllerOpen")
+    F(GetWindowDisplayIndex, "GetWindowDisplayIndex") F(GetDesktopDisplayMode, "GetDesktopDisplayMode")
+    F(GetNumDisplayModes, "GetNumDisplayModes") F(GetDisplayMode, "GetDisplayMode")
     F(JoystickOpen, "JoystickOpen") F(Delay, "Delay") F(ShowCursor, "ShowCursor")
     F(DestroyRenderer, "DestroyRenderer") F(DestroyWindow, "DestroyWindow")
 #undef F
@@ -139,6 +150,13 @@ static double ahora(void) { return GetTickCount64() / 1000.0; }
 #else
 static double ahora(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 #endif
+/* ajustes gráficos (fifasetup.ini) */
+typedef struct { int autom, w, h, calidad, msaa, vsync, completa; } Ajustes;
+static Ajustes aj, aj_ini;             /* lo elegido y lo que hay en el archivo */
+static int aj_hay = 0, en_ajustes = 0, aj_fila = 0;
+static struct { int w, h; } resol[64];
+static int n_resol = 0, pant_w = 0, pant_h = 0, en_gamescope = 0;
+
 static void cambiar(int e) { estado = e; t_estado = ahora(); }
 
 /* ------------------------------------------------------------------ motor (proceso hijo, lectura sin bloquear) */
@@ -215,7 +233,12 @@ static void copiar(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s"
 static void motor_linea(char *l) {
     size_t n = strlen(l);
     if (n && l[n - 1] == '\r') l[n - 1] = 0;       /* Python en Windows termina las líneas con \r\n */
-    if (!strncmp(l, "LOCAL ", 6)) copiar(v_local, sizeof v_local, l + 6);
+    Ajustes a; char modo[8];
+    if (sscanf(l, "AJUSTES %7s %d %d %d %d %d %d", modo, &a.w, &a.h, &a.calidad, &a.msaa, &a.vsync, &a.completa) == 7) {
+        a.autom = !strcmp(modo, "auto");
+        aj_ini = aj = a; aj_hay = 1;
+    }
+    else if (!strncmp(l, "LOCAL ", 6)) copiar(v_local, sizeof v_local, l + 6);
     else if (!strncmp(l, "REMOTO ", 7)) copiar(v_remoto, sizeof v_remoto, l + 7);
     else if (!strncmp(l, "NOVEDAD ", 8) && n_novedades < 10) copiar(novedades[n_novedades++], 200, l + 8);
     else if (!strncmp(l, "TAMANO ", 7)) tamano = atoll(l + 7);
@@ -321,6 +344,70 @@ static void circulo(double cx, double cy, double r, uint32_t rgb) {
     }
 }
 
+/* ------------------------------------------------------------------ ajustes gráficos */
+enum { F_RESOL, F_CALIDAD, F_MSAA, F_VSYNC, F_PANTALLA, N_FILAS };
+
+static void agregar_resol(int w, int h) {
+    if (w < 800 || h < 600 || n_resol >= 64) return;
+    int k = 0;
+    for (; k < n_resol; k++) {
+        if (resol[k].w == w && resol[k].h == h) return;
+        if (resol[k].w * resol[k].h > w * h) break;
+    }
+    memmove(resol + k + 1, resol + k, (n_resol - k) * sizeof *resol);
+    resol[k].w = w; resol[k].h = h; n_resol++;
+}
+
+static void leer_pantalla(void *win) {
+    Modo m;
+    int d = S.GetWindowDisplayIndex(win);
+    if (d < 0) d = 0;
+    if (S.GetDesktopDisplayMode(d, &m) == 0) { pant_w = m.w; pant_h = m.h; }
+    for (int k = 0, n = S.GetNumDisplayModes(d); k < n; k++)
+        if (S.GetDisplayMode(d, k, &m) == 0 && m.w <= pant_w && m.h <= pant_h) agregar_resol(m.w, m.h);
+    agregar_resol(pant_w, pant_h);
+    const char *e = getenv("XDG_CURRENT_DESKTOP");
+    en_gamescope = getenv("GAMESCOPE_WAYLAND_DISPLAY") != NULL || (e && !strcmp(e, "gamescope"));
+}
+
+/* mueve un valor dentro de una lista, sin dar la vuelta */
+static int mover(const int *v, int n, int actual, int d) {
+    int k = 0;
+    while (k < n - 1 && v[k] != actual) k++;
+    k += d;
+    return v[k < 0 ? 0 : k >= n ? n - 1 : k];
+}
+
+static void ajuste_mover(int d) {
+    static const int NIVELES[] = {0, 1, 2, 3}, MSAA[] = {0, 2, 4};
+    switch (aj_fila) {
+    case F_RESOL: {
+        if (en_gamescope) { if (pant_w) aj.autom = 1; break; }     /* otra resolución que la de gamescope da el error E0001 */
+        agregar_resol(aj_ini.w, aj_ini.h);
+        int k = -1;                                                /* -1 = automática */
+        if (!aj.autom) for (k = 0; k < n_resol - 1 && !(resol[k].w == aj.w && resol[k].h == aj.h); k++) {}
+        k += d;
+        if (k >= n_resol) break;
+        aj.autom = k < 0;
+        if (k >= 0) { aj.w = resol[k].w; aj.h = resol[k].h; }
+        break;
+    }
+    case F_CALIDAD: aj.calidad = mover(NIVELES, 4, aj.calidad, d); break;
+    case F_MSAA: aj.msaa = mover(MSAA, 3, aj.msaa, d); break;
+    case F_VSYNC: aj.vsync = d < 0 ? 0 : aj_ini.vsync ? aj_ini.vsync : 1; break;    /* 2 = la mitad de los Hz (lo pone el juego en 120 Hz) */
+    case F_PANTALLA: if (!en_gamescope) aj.completa = d > 0; break;
+    }
+}
+
+/* la orden para el motor si hay algo que escribir */
+static int ajustes_orden(char *dst, size_t n) {
+    if (!aj_hay) return 0;
+    if (aj.autom && pant_w) { aj.w = pant_w; aj.h = pant_h; }
+    if (!memcmp(&aj, &aj_ini, sizeof aj)) return 0;
+    snprintf(dst, n, "ajustes:%s:%d:%d:%d:%d:%d:%d", aj.autom ? "auto" : "fijo", aj.w, aj.h, aj.calidad, aj.msaa, aj.vsync, aj.completa);
+    return 1;
+}
+
 /* botón tipo "(A) Actualizar"; devuelve el ancho dibujado */
 static double boton(double x, double y, const char *letra, uint32_t color, const char *rotulo) {
     double r = 26 * U;
@@ -338,6 +425,35 @@ static void fondo(void) {
     caja(W * 0.5 - 2 * U, 0, 4 * U, H, 0xFFFFFF, 14);   /* línea de mitad de cancha */
 }
 
+static void dibujar_ajustes(double cx, double by) {
+    static const char *NOMBRE[] = {"Resolución", "Calidad", "Suavizado de bordes", "Sincronización vertical", "Pantalla"};
+    static const char *CALIDAD[] = {"Muy baja", "Baja", "Media", "Alta"};
+    char v[N_FILAS][96];
+    if (aj.autom) snprintf(v[F_RESOL], 96, "Automática (%d x %d)", pant_w, pant_h);
+    else snprintf(v[F_RESOL], 96, "%d x %d", aj.w, aj.h);
+    copiar(v[F_CALIDAD], 96, CALIDAD[aj.calidad & 3]);
+    if (aj.msaa) snprintf(v[F_MSAA], 96, "%dx", aj.msaa); else copiar(v[F_MSAA], 96, "No");
+    copiar(v[F_VSYNC], 96, aj.vsync ? "Sí" : "No");
+    copiar(v[F_PANTALLA], 96, aj.completa ? "Completa" : "Ventana");
+    double x = W * 0.18, w = W * 0.64, y = H * 0.33, alto = 84 * U;
+    for (int i = 0; i < N_FILAS; i++, y += alto) {
+        int sel = i == aj_fila;
+        if (sel) caja(x, y, w, alto - 8 * U, 0x27AE60, 120);
+        texto(NOMBRE[i], x + 30 * U, y + 14 * U, 38 * U, sel, 0xFFFFFF, 0, 255);
+        texto(v[i], x + w - 290 * U, y + 14 * U, 38 * U, sel, sel ? 0xFFFFFF : 0xB8D8C0, 1, 255);
+        if (sel) {
+            texto("«", x + w - 556 * U, y + 10 * U, 42 * U, 1, 0xFFFFFF, 1, 255);
+            texto("»", x + w - 24 * U, y + 10 * U, 42 * U, 1, 0xFFFFFF, 1, 255);
+        }
+    }
+    const char *nota = en_gamescope && (aj_fila == F_RESOL || aj_fila == F_PANTALLA)
+        ? "En el modo juego, la resolución se cambia desde Steam: Propiedades, Resolución del juego"
+        : aj_fila == F_VSYNC ? "Conviene dejarla en Sí: evita cortes en la imagen"
+        : "Se aplica al abrir el juego";
+    texto(nota, cx, y + 26 * U, 32 * U, 0, 0xB8D8C0, 1, 255);
+    boton(cx - 100 * U, by, "B", 0xC0392B, "Volver");
+}
+
 static void dibujar(void) {
     S.GetRendererOutputSize(ren, &W, &H);
     U = H / 1080.0;
@@ -347,9 +463,12 @@ static void dibujar(void) {
     fondo();
     texto("FIFA 13 Históricos", cx, H * 0.12, 92 * U, 1, 0xFFFFFF, 1, 255);
     snprintf(linea, sizeof linea, "Versión instalada: %s", strcmp(v_local, "?") ? v_local : "sin registrar");
-    texto(linea, cx, H * 0.12 + 120 * U, 36 * U, 0, 0xB8D8C0, 1, 255);
+    if (!en_ajustes) texto(linea, cx, H * 0.12 + 120 * U, 36 * U, 0, 0xB8D8C0, 1, 255);
     double y = H * 0.40;
     double by = H - 140 * U;
+    if (en_ajustes) { texto("Gráficos", cx, H * 0.12 + 122 * U, 52 * U, 1, 0x7CE38B, 1, 255); dibujar_ajustes(cx, by); S.RenderPresent(ren); return; }
+    if (aj_hay && estado != ACTUALIZANDO && estado != LISTO)
+        boton(W - 330 * U, 40 * U, "Y", 0xD4A017, "Gráficos");
     switch (estado) {
     case BUSCANDO: {
         int puntos = (int)(t * 3) % 4;
@@ -416,7 +535,7 @@ static void dibujar(void) {
 }
 
 /* ------------------------------------------------------------------ main */
-enum { NADA, ACEPTAR, VOLVER };
+enum { NADA, ACEPTAR, VOLVER, GRAFICOS, ARRIBA, ABAJO, IZQUIERDA, DERECHA };
 
 static int boton_de_evento(const Evento *e) {
     switch (e->type) {
@@ -424,11 +543,31 @@ static int boton_de_evento(const Evento *e) {
         uint8_t b = e->raw[12];
         if (b == 0 || b == 6) return ACEPTAR;            /* A, Start */
         if (b == 1 || b == 4) return VOLVER;             /* B, Back */
+        if (b == 3) return GRAFICOS;                     /* Y */
+        if (b >= 11 && b <= 14) return ARRIBA + b - 11;  /* cruz: arriba, abajo, izquierda, derecha */
         return NADA;
     }
+    case EV_CAXIS: {                                     /* palanca izquierda: un paso por empujón */
+        static int empujada[2];
+        uint8_t eje = e->raw[12]; int16_t val; memcpy(&val, e->raw + 16, 2);
+        if (eje > 1) return NADA;
+        if (val > -12000 && val < 12000) empujada[eje] = 0;
+        if (empujada[eje] || (val > -20000 && val < 20000)) return NADA;
+        empujada[eje] = 1;
+        return eje ? (val < 0 ? ARRIBA : ABAJO) : (val < 0 ? IZQUIERDA : DERECHA);
+    }
+    case EV_JOYHAT:                                      /* cruz de un mando sin mapeo */
+        if (hay_controller) return NADA;
+        switch (e->raw[13]) { case 1: return ARRIBA; case 2: return DERECHA; case 4: return ABAJO; case 8: return IZQUIERDA; }
+        return NADA;
     case EV_KEYDOWN: {
         int32_t sym; memcpy(&sym, e->raw + 20, 4);
         if (sym == 13 || sym == 32 || sym == 0x40000058) return ACEPTAR;   /* Enter, espacio, Enter del teclado numérico */
+        if (sym == 'g' || sym == 'y') return GRAFICOS;
+        if (sym == 0x40000052) return ARRIBA;
+        if (sym == 0x40000051) return ABAJO;
+        if (sym == 0x40000050) return IZQUIERDA;
+        if (sym == 0x4000004F) return DERECHA;
         if (sym == 27 || sym == 8) return VOLVER;                          /* Esc, Retroceso */
         return NADA;
     }
@@ -450,6 +589,10 @@ static int launcher(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
 #endif
 
+#ifndef _WIN32
+    setenv("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1", 1);     /* los mandos del modo juego: SDL los ignora si no */
+    setenv("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1", 1);
+#endif
     if (!cargar_sdl()) { fprintf(stderr, "launcher: sin SDL2, se abre el juego directamente\n"); return 0; }
     S.SetHint("SDL_RENDER_SCALE_QUALITY", "1");
     S.SetHint("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
@@ -473,10 +616,12 @@ static int launcher(int argc, char **argv) {
     free(px);
     S.SetTextureBlendMode(atlas, BLEND);
 
+    leer_pantalla(win);
     for (int j = 0; j < S.NumJoysticks(); j++) {
         if (S.IsGameController(j)) { if (S.GameControllerOpen(j)) hay_controller = 1; }
         else S.JoystickOpen(j);
     }
+    fprintf(stderr, "launcher: %d mandos al abrir, pantalla %dx%d\n", S.NumJoysticks(), pant_w, pant_h);
 
     cambiar(BUSCANDO);
     motor_lanzar("comprobar");
@@ -491,9 +636,25 @@ static int launcher(int argc, char **argv) {
             if (e.type == EV_JOYBUTTONDOWN && !hay_controller) {
                 /* mando sin mapeo de SDL (con mapeo llegan los dos eventos: se usa el de GameController) */
                 uint8_t jb = e.raw[12];
-                b = jb == 0 ? ACEPTAR : jb == 1 ? VOLVER : NADA;
+                b = jb == 0 ? ACEPTAR : jb == 1 ? VOLVER : jb == 3 ? GRAFICOS : NADA;
             }
             if (b == NADA) continue;
+            if (e.type != EV_KEYDOWN) {       /* con Steam abierto llegan el mando real y su copia virtual: vale uno solo */
+                static int ult_b; static uint32_t ult_mando; static double ult_t;
+                uint32_t mando = ev_u32(&e, 8);
+                double tt = ahora();
+                if (b == ult_b && mando != ult_mando && tt - ult_t < 0.08) continue;
+                ult_b = b; ult_mando = mando; ult_t = tt;
+            }
+            if (en_ajustes) {
+                if (b == ARRIBA && aj_fila > 0) aj_fila--;
+                else if (b == ABAJO && aj_fila < N_FILAS - 1) aj_fila++;
+                else if (b == IZQUIERDA || b == DERECHA) ajuste_mover(b == DERECHA ? 1 : -1);
+                else if (b == VOLVER || b == GRAFICOS || b == ACEPTAR) { en_ajustes = 0; t_estado = ahora(); }
+                continue;
+            }
+            if (b == GRAFICOS && aj_hay && estado != ACTUALIZANDO && estado != LISTO) { en_ajustes = 1; continue; }
+            if (b != ACEPTAR && b != VOLVER) continue;
             switch (estado) {
             case BUSCANDO: if (b == VOLVER) salir = 1; break;
             case ALDIA: case SINRED: case FALLO: case LISTO: salir = 1; break;
@@ -505,7 +666,7 @@ static int launcher(int argc, char **argv) {
             }
         }
         motor_leer();
-        double t = ahora() - t_estado;
+        double t = en_ajustes ? 0 : ahora() - t_estado;       /* con los gráficos abiertos no corre la cuenta */
         if ((estado == ALDIA || estado == SINRED) && t > 3) salir = 1;
         if (estado == LISTO && t > 2.5) salir = 1;
         if (estado == FALLO && t > 15) salir = 1;
@@ -517,7 +678,12 @@ static int launcher(int argc, char **argv) {
     S.DestroyRenderer(ren);
     S.DestroyWindow(win);
     S.Quit();
-    if (motor_vivo()) motor_esperar();
+    if (motor_abierto()) motor_cerrar();
+    char orden[128];
+    if (ajustes_orden(orden, sizeof orden)) {
+        motor_lanzar(orden);
+        if (motor_vivo()) motor_esperar();        /* escribe el ini antes de que abra el juego */
+    }
     return 0;
 }
 
