@@ -165,7 +165,9 @@ class Manifest:
 
     def guardar(self):
         if self.data["archivos"]:
-            self.path.write_text(json.dumps(self.data, indent=1, ensure_ascii=False))
+            tmp = self.path.with_name(self.path.name + ".nuevo")
+            tmp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False))
+            os.replace(tmp, self.path)
         elif self.path.exists():
             self.path.unlink()
 
@@ -174,8 +176,13 @@ class Manifest:
         if dst.exists() and rel not in self.data["archivos"]:
             bk = self.juego / BACKUP / rel
             bk.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(dst, bk)
+            if not bk.exists():          # si ya está, es de una instalación cortada: esa es la original
+                tmp = bk.with_name(bk.name + ".copiando")
+                shutil.copy2(dst, tmp)
+                os.replace(tmp, bk)
             respaldado = True
+            self.data["archivos"][rel] = {"grupo": grupo, "respaldado": True}
+            self.guardar()
         else:
             respaldado = self.data["archivos"].get(rel, {}).get("respaldado", False)
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -203,19 +210,21 @@ class Manifest:
             self.enlaces.setdefault(st.st_ino, dst)
 
     def quitar_grupo(self, grupo: str) -> int:
-        n = 0
+        n, carpetas = 0, set()
         for rel, info in list(self.data["archivos"].items()):
             if info["grupo"] != grupo:
                 continue
-            dst = self.juego / rel
-            if dst.exists():
-                dst.unlink()
+            dst, bk = self.juego / rel, self.juego / BACKUP / rel
             if info["respaldado"]:
-                bk = self.juego / BACKUP / rel
-                shutil.move(bk, dst)
-            _borrar_dirs_vacios(dst.parent, self.juego)
+                if bk.exists():          # si no está, una desinstalación cortada ya repuso el original
+                    os.replace(bk, dst)
+            elif dst.exists():
+                dst.unlink()
+            carpetas.add(dst.parent)
             del self.data["archivos"][rel]
             n += 1
+        for d in sorted(carpetas, key=lambda d: -len(d.parts)):      # una vez por carpeta: hay algunas con 20.000 archivos
+            _borrar_dirs_vacios(d, self.juego)
         _borrar_dirs_vacios(self.juego / BACKUP, self.juego, incluir=True)
         return n
 
@@ -519,6 +528,12 @@ def cmd_todo_actualizar(a):
                 shutil.move(juego / BACKUP / rel, dst)
             _borrar_dirs_vacios(dst.parent, juego)
             sacados += 1
+        # anotar antes lo que se va a agregar: si se corta, desinstalar sabe sacarlo
+        for grupo, rels in (("nucleo", LOADER_ARCHIVOS), ("parche", nuevos)):
+            for rel in rels:
+                if rel not in archivos and not (juego / rel).exists():
+                    archivos[rel] = {"grupo": grupo, "respaldado": False}
+        m.guardar()
         for rel in LOADER_ARCHIVOS:
             src = base / "nucleo" / rel
             if not (archivos.get(rel, {}).get("grupo") == "nucleo" and _igual(src, juego / rel)):
@@ -532,6 +547,7 @@ def cmd_todo_actualizar(a):
             if pct != ultimo:
                 print(f"progreso {pct}", flush=True)
                 ultimo = pct
+                m.guardar()              # si se corta la luz, se sabe qué quedó puesto
         if con_m7:
             _mandos7_poner(m, juego, m7_archivos, m7)
     finally:

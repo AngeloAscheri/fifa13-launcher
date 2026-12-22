@@ -1,57 +1,48 @@
 # FIFA 13 Históricos
 
-Con esto instalás el parche y lo mantenés actualizado. Abrís el launcher, se fija si hay algo nuevo, lo baja y abre el juego.
+Instala el parche en tu FIFA 13 y lo mantiene actualizado.
 
-**[Descargar la última versión](../../releases/latest)**
+Necesitás el FIFA 13 ya instalado (versión 1.7), 19 GB libres y el código que te pasé.
 
-Antes de empezar necesitás:
-- El FIFA 13 instalado (versión 1.7).
-- 14 GB libres. La primera vez baja unos 8 GB.
-- La carpeta `llaves`, que te la paso yo por privado. No la compartas.
+## Windows
 
-## Windows 11
+1. Bajá el **[instalador](../../releases/latest/download/FIFA13-Historicos-Instalador.exe)** y abrilo.
+2. Pegá el código y tocá *Instalar*.
 
-1. Bajá `FIFA13-Launcher-Windows.zip` y extraelo (clic derecho, *Extraer todo*).
-2. Poné la carpeta `llaves` adentro, al lado de `CONFIGURAR.bat`.
-3. Con el FIFA cerrado, doble clic en `CONFIGURAR.bat` y esperá a que termine.
-4. Listo. Te queda **FIFA 13 Historicos** en el escritorio, abrilo siempre desde ahí.
+Listo. Baja unos 8 GB, así que la primera vez tarda. Cuando termina abre el juego.
 
-Si Windows te muestra un cartel azul, tocá *Más información* y *Ejecutar de todas formas*.
+Después entrá siempre desde **FIFA 13 Historicos**, en el escritorio. Si hay algo nuevo te avisa y lo baja.
 
-Si no encuentra el juego, abrí una terminal en esa carpeta y pasale la ruta: `.\CONFIGURAR.bat "D:\Juegos\FIFA 13\Game"`
+Si Windows muestra un cartel azul, tocá *Más información* y *Ejecutar de todas formas*. Sale porque el instalador no está firmado.
 
 ## Linux
 
-El FIFA 13 tiene que estar en Lutris.
+Con el FIFA 13 en Lutris, pegá esto en una terminal:
 
-1. Bajá `FIFA13-Launcher-Linux.tar.gz` y extraelo.
-2. Poné la carpeta `llaves` adentro, al lado de `configurar.sh`.
-3. Con el FIFA cerrado, abrí una terminal en esa carpeta y corré `bash configurar.sh`
-4. Listo. Abrí el juego como siempre y el launcher aparece solo.
+```
+curl -fsSL https://raw.githubusercontent.com/AngeloAscheri/fifa13-launcher/main/instalar.sh | bash
+```
 
-## Agregalo a Steam
+Te pide el código y hace el resto. Después abrí el juego como siempre.
 
-Te lo recomiendo por los joysticks: Steam reconoce casi cualquiera (PlayStation, Xbox, Switch, genéricos) y te ahorrás configurarlos.
+## Joysticks: ponelo en Steam
 
-**En Windows:** en Steam andá a *Juegos > Agregar un juego que no es de Steam*, tocá *Examinar*, pegá esto y dale a *Abrir*:
+Con Steam anda casi cualquier joystick sin configurar nada.
 
-`%LOCALAPPDATA%\fifa13-historicos\bin\fifa13-launcher.exe`
+- **Windows:** en Steam, *Juegos > Agregar un juego que no es de Steam*, marcá **FIFA 13 Historicos** y agregalo.
+- **Linux:** en Lutris, clic derecho en FIFA 13 y *Crear acceso directo de Steam*.
 
-**En Linux:** en Lutris, clic derecho en FIFA 13 y *Crear acceso directo de Steam*. Reiniciá Steam.
+Y abrilo desde Steam.
 
-Después abrilo siempre desde Steam. Si el joystick no responde, clic derecho en el juego, *Propiedades > Mando* y activá *Steam Input*.
+## Botones del launcher
 
-## Botones
-
-| Joystick | Teclado | |
-|---|---|---|
-| A | Enter | Actualizar o jugar |
-| B | Esc | Jugar sin actualizar |
-| Y | G | Gráficos: resolución, calidad, bordes, vsync |
+**A** o Enter: actualizar / jugar. **B** o Esc: jugar sin actualizar. **Y** o G: gráficos.
 
 ## Si algo falla
 
-Mandame los archivos `motor.log` y `launcher.log`. Están en `%LOCALAPPDATA%\fifa13-historicos` (Windows) o en `~/.local/share/fifa13-historicos` (Linux).
+Mandame `motor.log` y `launcher.log`. En Windows están en `%LOCALAPPDATA%\fifa13-historicos` y en Linux en `~/.local/share/fifa13-historicos`.
+
+Para sacarlo en Windows: *Configuración > Aplicaciones > FIFA 13 Históricos > Desinstalar*. El juego queda como estaba.
 
 ---
-Acá está solo el launcher, no el juego ni el parche. Usa [restic](https://github.com/restic/restic), [SDL2](https://libsdl.org), [Python](https://python.org) y la letra Noto Sans. Proyecto de aficionados, sin relación con EA ni FIFA.
+Acá no está el juego ni el parche, solo el instalador. Usa [restic](https://github.com/restic/restic), [SDL2](https://libsdl.org), [Python](https://python.org) y Noto Sans. Proyecto de aficionados, sin relación con EA ni FIFA.

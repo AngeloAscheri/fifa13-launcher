@@ -144,6 +144,7 @@ static int n_novedades = 0, progreso = 0;
 static long long tamano = -1;
 static double t_estado = 0;   /* cuándo se entró al estado actual */
 static int hay_controller = 0;
+static int primera = 0;         /* todavía no hay ninguna versión puesta: instala solo y, si falla, no abre el juego */
 
 #ifdef _WIN32
 static double ahora(void) { return GetTickCount64() / 1000.0; }
@@ -238,7 +239,7 @@ static void motor_linea(char *l) {
         a.autom = !strcmp(modo, "auto");
         aj_ini = aj = a; aj_hay = 1;
     }
-    else if (!strncmp(l, "LOCAL ", 6)) copiar(v_local, sizeof v_local, l + 6);
+    else if (!strncmp(l, "LOCAL ", 6)) { copiar(v_local, sizeof v_local, l + 6); primera = !strcmp(v_local, "?"); }
     else if (!strncmp(l, "REMOTO ", 7)) copiar(v_remoto, sizeof v_remoto, l + 7);
     else if (!strncmp(l, "NOVEDAD ", 8) && n_novedades < 10) copiar(novedades[n_novedades++], 200, l + 8);
     else if (!strncmp(l, "TAMANO ", 7)) tamano = atoll(l + 7);
@@ -462,7 +463,8 @@ static void dibujar(void) {
     char linea[256];
     fondo();
     texto("FIFA 13 Históricos", cx, H * 0.12, 92 * U, 1, 0xFFFFFF, 1, 255);
-    snprintf(linea, sizeof linea, "Versión instalada: %s", strcmp(v_local, "?") ? v_local : "sin registrar");
+    if (primera) linea[0] = 0;
+    else snprintf(linea, sizeof linea, "Versión instalada: %s", strcmp(v_local, "?") ? v_local : "sin registrar");
     if (!en_ajustes) texto(linea, cx, H * 0.12 + 120 * U, 36 * U, 0, 0xB8D8C0, 1, 255);
     double y = H * 0.40;
     double by = H - 140 * U;
@@ -479,11 +481,12 @@ static void dibujar(void) {
     }
     case ALDIA: case SINRED: {
         int quedan = 3 - (int)t; if (quedan < 1) quedan = 1;
-        texto(estado == ALDIA ? "Tenés la última versión" : "Sin conexión: se abre la versión que tenés",
+        texto(estado == ALDIA ? "Tenés la última versión" : primera ? "Sin conexión: hace falta internet para instalar" : "Sin conexión: se abre la versión que tenés",
               cx, y, 56 * U, 1, estado == ALDIA ? 0x7CE38B : 0xF5C26B, 1, 255);
-        snprintf(linea, sizeof linea, "El juego arranca en %d...", quedan);
+        if (primera) copiar(linea, sizeof linea, "Volvé a abrirlo cuando tengas conexión");
+        else snprintf(linea, sizeof linea, "El juego arranca en %d...", quedan);
         texto(linea, cx, y + 100 * U, 42 * U, 0, 0xFFFFFF, 1, 220);
-        boton(cx - 160 * U, by, "A", 0x27AE60, "Jugar ahora");
+        boton(cx - 160 * U, by, "A", 0x27AE60, primera ? "Cerrar" : "Jugar ahora");
         break;
     }
     case NUEVA: {
@@ -509,14 +512,14 @@ static void dibujar(void) {
         break;
     }
     case ACTUALIZANDO: {
-        snprintf(linea, sizeof linea, "Actualizando a %s", v_remoto);
+        snprintf(linea, sizeof linea, primera ? "Instalando el parche" : "Actualizando a %s", v_remoto);
         texto(linea, cx, y - 40 * U, 56 * U, 1, 0xFFFFFF, 1, 255);
         double bw = W * 0.6, bh = 34 * U, bx = cx - bw / 2, byy = y + 70 * U;
         caja(bx, byy, bw, bh, 0xFFFFFF, 40);
         caja(bx, byy, bw * progreso / 100.0, bh, 0x27AE60, 255);
         snprintf(linea, sizeof linea, "%s  %d %%", texto_progreso, progreso);
         texto(linea, cx, byy + 60 * U, 36 * U, 0, 0xDDEEDD, 1, 255);
-        texto("No apagues la PC: tarda un poco", cx, by + 6 * U, 32 * U, 0, 0x9BB5A0, 1, 255);
+        texto(primera ? "La primera vez baja unos 8 GB. Podés dejarlo solo: cuando termina, abre el juego." : "No apagues la PC: tarda un poco", cx, by + 6 * U, 32 * U, 0, 0x9BB5A0, 1, 255);
         break;
     }
     case LISTO:
@@ -525,10 +528,11 @@ static void dibujar(void) {
         texto("Abriendo el juego...", cx, y + 100 * U, 42 * U, 0, 0xFFFFFF, 1, 220);
         break;
     case FALLO:
-        texto("No se pudo actualizar", cx, y - 20 * U, 60 * U, 1, 0xF5866B, 1, 255);
+        texto(primera ? "No se pudo instalar" : "No se pudo actualizar", cx, y - 20 * U, 60 * U, 1, 0xF5866B, 1, 255);
         texto(texto_error, cx, y + 80 * U, 34 * U, 0, 0xFFFFFF, 1, 230);
-        texto("Se abre la versión que tenés. Probá de nuevo la próxima vez.", cx, y + 140 * U, 34 * U, 0, 0xB8D8C0, 1, 230);
-        boton(cx - 160 * U, by, "A", 0x27AE60, "Jugar");
+        texto(primera ? "Volvé a abrir FIFA 13 Historicos para probar de nuevo: sigue desde donde quedó."
+                      : "Se abre la versión que tenés. Probá de nuevo la próxima vez.", cx, y + 140 * U, 34 * U, 0, 0xB8D8C0, 1, 230);
+        boton(cx - 160 * U, by, "A", 0x27AE60, primera ? "Cerrar" : "Jugar");
         break;
     }
     S.RenderPresent(ren);
@@ -667,9 +671,10 @@ static int launcher(int argc, char **argv) {
         }
         motor_leer();
         double t = en_ajustes ? 0 : ahora() - t_estado;       /* con los gráficos abiertos no corre la cuenta */
-        if ((estado == ALDIA || estado == SINRED) && t > 3) salir = 1;
+        if ((estado == ALDIA || estado == SINRED) && t > (primera ? 8 : 3)) salir = 1;
         if (estado == LISTO && t > 2.5) salir = 1;
-        if (estado == FALLO && t > 15) salir = 1;
+        if (estado == NUEVA && primera) { progreso = 0; copiar(texto_progreso, sizeof texto_progreso, "Preparando..."); cambiar(ACTUALIZANDO); motor_lanzar("actualizar"); }
+        if (estado == FALLO && t > 15 && !primera) salir = 1;
         if (estado == BUSCANDO && t > 40) { copiar(texto_error, sizeof texto_error, "no contestó a tiempo"); cambiar(SINRED); }
         dibujar();
         S.Delay(8);
@@ -718,7 +723,7 @@ int main(int argc, char **argv) {
     swprintf(reg, 1100, L"%ls\\launcher.log", base);
     if (_wfreopen(reg, L"w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
     launcher(argc, argv);
-    abrir_juego();
+    if (!primera || estado == LISTO) abrir_juego();
     return 0;
 #else
     return launcher(argc, argv);

@@ -6,6 +6,8 @@
     motor.py sembrar        primera vez: arma el espejo con los archivos del parche ya instalado (reflink), así
                             restic no vuelve a bajar los 8 GB
     motor.py ajustes:auto|fijo:ANCHO:ALTO:CALIDAD:MSAA:VSYNC:COMPLETA   escribe los gráficos en fifasetup.ini (lo llama el launcher)
+    motor.py codigo CODIGO     descifra llaves.cif con el código de invitación y deja las llaves en config/
+    motor.py buscar-juego [fifa13.exe]   Windows: encuentra el juego y lo anota (0 bien, 2 no está, 3 otra versión, 4 sin permiso)
     motor.py estado         muestra todo en texto, para una persona
     motor.py lutris poner|quitar   agrega/saca el launcher como "script antes de lanzar" de FIFA 13 en Lutris
                             (el acceso de Steam no se toca: sigue abriendo el mismo juego de Lutris)
@@ -22,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +44,7 @@ BIN, CFG, ESPEJO = BASE / "bin", BASE / "config", BASE / "espejo"
 RAIZ = ESPEJO / "fifa13-historicos"
 HOST = "fifa13-historicos"
 LOG = BASE / "motor.log"
+VERSION_LAUNCHER = 4          # subirla con cada cambio del launcher: una versión del parche con uno más viejo no lo pisa
 PARA_PERSONA = False          # configurar-windows: el avance en una línea de texto en vez de órdenes para el launcher
 
 
@@ -96,6 +100,16 @@ def sin_red(texto: str) -> bool:
                                 "i/o timeout", "temporary failure", "tls handshake", "connection reset"))
 
 
+def error_restic(texto: str) -> str:
+    """El último error de restic en una línea corta (con --json viene como JSON)."""
+    linea = (texto.strip().splitlines() or ["restic falló"])[-1]
+    try:
+        linea = str(json.loads(linea).get("message", linea)).splitlines()[0]
+    except (ValueError, AttributeError, IndexError):
+        pass
+    return linea[:120]
+
+
 def ultima() -> dict:
     """La última instantánea publicada (o lanza RuntimeError/ConnectionError)."""
     try:
@@ -106,7 +120,7 @@ def ultima() -> dict:
         log(r.stderr)
         if sin_red(r.stderr):
             raise ConnectionError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "sin conexión")
-        raise RuntimeError((r.stderr.strip().splitlines() or ["restic falló"])[-1][:200])
+        raise RuntimeError(error_restic(r.stderr))
     snaps = json.loads(r.stdout or "[]")
     if not snaps:
         raise RuntimeError("todavía no hay ninguna versión publicada")
@@ -272,9 +286,22 @@ def separar_enlazados(s: dict):
     log(f"enlazados que cambian: {n}")
 
 
+def aqui_instalado() -> bool:
+    return Path(__file__).resolve().parent == BIN.resolve()
+
+
+def es_mas_viejo(origen: Path) -> bool:
+    """¿El launcher que trae esa versión del parche es anterior a este?"""
+    m = re.search(r"^VERSION_LAUNCHER = (\d+)", (origen / "motor.py").read_text(encoding="utf-8"), re.M)
+    return int(m[1] if m else 0) < VERSION_LAUNCHER
+
+
 def poner_launcher(origen: Path):
     """Copia el launcher a bin/ (también estando abierto): solo los archivos que cambiaron."""
     BIN.mkdir(parents=True, exist_ok=True)
+    if aqui_instalado() and es_mas_viejo(origen):
+        log("el launcher instalado es más nuevo que el de esta versión: queda el instalado")
+        return
     for f in sorted(origen.rglob("*")):
         rel = f.relative_to(origen)
         if not f.is_file() or rel.parts[0] == "llaves":
@@ -300,6 +327,122 @@ def limpiar_viejos():
             pass
 
 
+# ---------------------------------------------------------------- código de invitación
+# llaves.cif es público (va en el instalador): sin el código no se puede leer. scrypt da la clave y la máscara; HMAC comprueba.
+def normalizar_codigo(c: str) -> bytes:
+    c = "".join(x for x in c.upper() if x.isalnum())
+    return c.translate(str.maketrans("OIL", "011")).encode()
+
+
+def derivar(codigo: str, sal: bytes, largo: int) -> bytes:
+    import hashlib
+    return hashlib.scrypt(normalizar_codigo(codigo), salt=sal, n=1 << 16, r=8, p=1, maxmem=128 << 20, dklen=32 + largo)
+
+
+def descifrar_llaves(cif: dict, codigo: str) -> dict | None:
+    import hmac
+    datos = bytes.fromhex(cif["datos"])
+    k = derivar(codigo, bytes.fromhex(cif["sal"]), len(datos))
+    if not hmac.compare_digest(hmac.digest(k[:32], datos, "sha256").hex(), cif["mac"]):
+        return None
+    return json.loads(bytes(a ^ b for a, b in zip(datos, k[32:])))
+
+
+def cmd_codigo(codigo: str) -> int:
+    llaves = descifrar_llaves(json.loads((Path(__file__).resolve().parent / "llaves.cif").read_text()), codigo)
+    if not llaves:
+        print("El código no es correcto.")
+        return 1
+    CFG.mkdir(parents=True, exist_ok=True)
+    for f in ("b2.env", "restic-clave"):
+        fd = os.open(CFG / f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", newline="\n") as h:
+            h.write(llaves[f])
+    return 0
+
+
+# ---------------------------------------------------------------- encontrar el juego (instalador de Windows)
+def se_puede_escribir(d: Path) -> bool:
+    try:
+        for sub in (d, d / "data"):
+            if sub.is_dir():
+                t = sub / f".prueba-{os.getpid()}"
+                t.touch()
+                t.unlink()
+        with open(d / "data0.bh", "r+b") if (d / "data0.bh").exists() else open(os.devnull):
+            pass
+        return True
+    except OSError:
+        return False
+
+
+def dar_permiso(d: Path):
+    """El juego en Archivos de programa: permiso de escritura para este usuario (Windows lo pregunta una vez)."""
+    quien = f"{os.environ.get('USERDOMAIN', '.')}\\{os.environ['USERNAME']}"
+    orden_ = "Start-Process -Verb RunAs -Wait -WindowStyle Hidden icacls.exe -ArgumentList $env:L_ARGS"
+    env = dict(os.environ, L_ARGS=f'"{d}" /grant "{quien}:(OI)(CI)M" /T /C /Q')
+    subprocess.run(["powershell", "-NoProfile", "-Command", orden_], env=env, capture_output=True, timeout=300,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def cmd_buscar_juego(exe: str | None) -> int:
+    mod = modulo_instalador()
+    if exe:
+        d = Path(exe)
+        d = d if d.is_dir() else d.parent
+        casos = [x for x in (d, d / "Game") if (x / "fifa13.exe").exists()]
+    else:
+        casos = [Path(x) for x in ("C:/Juegos/FIFA 13 Historicos/Game",) if (Path(x) / "fifa13.exe").exists()] or mod.juegos_en_disco()
+    if not casos:
+        return 2
+    sirven = [c for c in casos if (c / "fifa13.exe").stat().st_size in mod.EXE_SOPORTADOS]
+    if not sirven:
+        return 3
+    # con varios: el que ya tiene el parche; si no, la 1.7; si no, la ruta más corta
+    juego = min(sirven, key=lambda c: (not (c / mod.MANIFEST).exists(), (c / "fifa13.exe").stat().st_size != mod.EXE_MANDOS7, len(str(c))))
+    CFG.mkdir(parents=True, exist_ok=True)
+    (CFG / "juego").write_text(f"{juego}\n", encoding="utf-8")
+    if (juego / "fifapc.ico").exists():
+        shutil.copyfile(juego / "fifapc.ico", BIN / "fifa13.ico")        # para los accesos directos
+    print(juego)
+    if not se_puede_escribir(juego):
+        dar_permiso(juego)
+        if not se_puede_escribir(juego):
+            return 4
+    return 0
+
+
+def cmd_desinstalar() -> int:
+    """Saca el parche del juego (lo llama Desinstalar.exe)."""
+    if not (CFG / "juego").exists():
+        return 0
+    mod, juego = instalador()
+    if mod.juego_abierto():
+        return 1
+    r = subprocess.run([*PYTHON, mod.__file__, "todo-desinstalar", "--juego", str(juego)], capture_output=True, text=True, env=dict(os.environ))
+    log(r.stdout + r.stderr)
+    return r.returncode
+
+
+def primera_vez():
+    """Antes de la primera bajada: el juego cerrado, lugar en el disco y aprovechar el parche que ya esté puesto."""
+    if RAIZ.exists():
+        return
+    mod, juego = instalador()
+    if mod.juego_abierto():
+        raise RuntimeError("cerrá FIFA 13 y probá de nuevo")
+    BASE.mkdir(parents=True, exist_ok=True)
+    con_parche = (juego / mod.MANIFEST).exists()
+    if WINDOWS and not con_parche:
+        mismo = os.stat(BASE).st_dev == os.stat(juego).st_dev
+        for d, gb in ((BASE, 19 if mismo else 10), (juego, 19 if mismo else 10)):
+            if shutil.disk_usage(d).free < gb << 30:
+                raise RuntimeError(f"hacen falta {gb} GB libres en el disco {d.anchor or d}")
+    if con_parche:
+        orden("PROGRESO", 0, "Revisando lo que ya está instalado...")
+        cmd_sembrar()
+
+
 def cmd_actualizar():
     BASE.mkdir(parents=True, exist_ok=True)
     cerrojo = open(BASE / ".cerrojo", "w")
@@ -315,6 +458,7 @@ def cmd_actualizar():
         orden("PROGRESO", 0, "Buscando la última versión...")
         s = ultima()
         orden("REMOTO", s["version"])
+        primera_vez()
         # 1) bajar al espejo solo lo que cambió (restic compara y reusa lo que ya está)
         separar_enlazados(s)
         args = restaurar(s)
@@ -338,13 +482,18 @@ def cmd_actualizar():
         err = p.stderr.read()
         if p.wait() != 0:
             log(err)
-            raise RuntimeError("no se pudo bajar: " + ((err.strip().splitlines() or ["restic falló"])[-1])[:150])
+            if sin_red(err):
+                raise ConnectionError("se cortó internet")
+            raise RuntimeError("no se pudo bajar: " + error_restic(err))
         v = (RAIZ / "VERSION").read_text().strip()
         if "v" + v != s["version"]:
             raise RuntimeError(f"el espejo dice {v} y la versión es {s['version']}")
         # 2) instalar en el juego (solo lo que cambió; repone el modo 7 mandos si estaba)
         orden("PROGRESO", 70, "Instalando en el juego...")
-        args = [*PYTHON, str(RAIZ / "scripts/instalador.py"), "todo-actualizar", str(RAIZ)]
+        nuevo = RAIZ / ("launcher-windows" if WINDOWS else "launcher")
+        propio = Path(__file__).resolve().parent / "instalador.py"
+        inst = propio if propio.exists() and es_mas_viejo(nuevo) else RAIZ / "scripts/instalador.py"
+        args = [*PYTHON, str(inst), "todo-actualizar", str(RAIZ)]
         juego = CFG / "juego"
         if juego.exists() and juego.read_text().strip():
             args += ["--juego", juego.read_text().strip()]
@@ -361,7 +510,6 @@ def cmd_actualizar():
             raise RuntimeError("no se pudo instalar: " + (salida[-1] if salida else "instalador.py falló")[:150])
         # 3) el launcher, el motor y restic se actualizan a sí mismos
         orden("PROGRESO", 99, "Terminando...")
-        nuevo = RAIZ / ("launcher-windows" if WINDOWS else "launcher")
         if nuevo.is_dir():
             poner_launcher(nuevo)
         (BASE / "instalada").write_text(s["version"] + "\n")
@@ -400,6 +548,8 @@ def cmd_lutris(accion: str):
     cfgs = mod.configs_lutris(juego)
     if not cfgs:
         sys.exit("FIFA 13 no está en Lutris: no hay dónde poner el launcher.")
+    if accion == "poner" and (juego / "winmm.dll").exists():
+        mod.lutris_override(True, juego)       # winmm=n,b: sin esto Wine no carga los complementos del parche
     script = str(BIN / "arranque.sh")
     for cfg in cfgs:
         data = yaml.safe_load(cfg.read_text()) or {}
@@ -428,6 +578,9 @@ def cmd_lutris(accion: str):
 def cmd_sembrar():
     """Espejo inicial con los archivos ya instalados en el juego (reflink si el disco lo permite)."""
     mod, juego = instalador()
+    if not (juego / mod.MANIFEST).exists():
+        print("el juego todavía no tiene el parche: se baja entero")
+        return
     m = json.loads((juego / mod.MANIFEST).read_text())["archivos"]
     n, enlaces = 0, {}
     for rel, info in m.items():
@@ -532,6 +685,12 @@ def main():
             cmd_ajustes(cmd[8:])
         elif cmd == "sembrar":
             cmd_sembrar()
+        elif cmd == "codigo" and len(sys.argv) > 2:
+            sys.exit(cmd_codigo(os.environ.get("FIFA13H_CODIGO", "") if sys.argv[2] == "entorno" else sys.argv[2]))
+        elif cmd == "desinstalar" and WINDOWS:
+            sys.exit(cmd_desinstalar())
+        elif cmd == "buscar-juego" and WINDOWS:
+            sys.exit(cmd_buscar_juego(sys.argv[2] if len(sys.argv) > 2 else None))
         elif cmd == "estado":
             cmd_estado()
         elif cmd == "configurar-windows" and WINDOWS:
