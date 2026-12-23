@@ -1,10 +1,22 @@
 # FIFA 13 Históricos
 
-Un parche que suma equipos históricos al FIFA 13: selecciones de los Mundiales, clubes legendarios y los planteles de la temporada 26/27, cada uno con su camiseta y su escudo de época.
+Un parche para jugar con los equipos de antes, y también con los de ahora, en el FIFA 13.
 
 ![Brasil 1970 e Italia 1934](capturas/brasil-1970-italia-1934.jpg)
 
-Este instalador lo pone en tu FIFA 13 y lo mantiene actualizado.
+## Qué trae
+
+- **Mundiales:** todos los campeones, de Uruguay 1930 para acá, y otras 80 selecciones que quedaron en la historia (Hungría 54, Holanda 74, Brasil 82).
+- **Champions y Libertadores:** los campeones de cada época, desde el Madrid de Di Stéfano y el Peñarol del 60.
+- **Fútbol argentino:** campeones e icónicos, de La Máquina de River al Boca de Bianchi.
+- **Equipos icónicos** de Italia, España, Inglaterra, el resto de Europa y Sudamérica.
+- **Temporada 26/27:** las ligas grandes de Europa, la argentina, el Brasileirão y selecciones.
+- **Estadios:** más de 100, casi todos argentinos y sudamericanos. Varios están como eran antes: la Bombonera y el Monumental de los 90, la Doble Visera.
+- **Torneos:** Champions y Libertadores (clásicas y 26/27), Copa Argentina y una copa entre campeones del mundo.
+- Camisetas, escudos y caras de cada época. El Pelé del 58 no juega igual que el del 70.
+- Música nueva en los menús y hasta 7 joysticks en la misma compu.
+
+El instalador lo pone en tu FIFA 13 y lo mantiene actualizado.
 
 Necesitás el FIFA 13 ya instalado (versión 1.7) y 19 GB libres.
 
