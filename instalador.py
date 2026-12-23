@@ -10,7 +10,7 @@ Uso:
     instalador.py grupo-quitar <grupo> [--juego RUTA/Game]
     instalador.py todo-instalar <carpeta con nucleo/ y parche/> [--juego RUTA/Game] [--sin-lutris]
     instalador.py todo-desinstalar [--juego RUTA/Game] [--sin-lutris]
-    instalador.py todo-actualizar <carpeta con nucleo/ y parche/ [y mandos7/]> [--juego RUTA/Game]
+    instalador.py todo-actualizar <carpeta con nucleo/ y parche/ [y mandos7/]> [--juego RUTA/Game] [--a-fondo]
                   copia solo lo que cambió, saca lo que ya no está y repone el modo 7 mandos si estaba (lo usa el launcher)
     instalador.py carpeta-poner <grupo> <carpeta con estructura de Game/> [--juego RUTA/Game]
     instalador.py mandos7-poner <carpeta mandos7/> [--juego RUTA/Game]   modo 7 mandos (sin teclado ni mouse)
@@ -245,15 +245,16 @@ def _clonar(src: Path, dst: Path):
     shutil.copyfile(src, dst)
 
 
-def _igual(src: Path, dst: Path) -> bool:
-    """¿dst ya tiene el contenido de src? Por tamaño y fecha; si la fecha difiere, compara los bytes (y deja la fecha igualada)."""
+def _igual(src: Path, dst: Path, a_fondo: bool = False) -> bool:
+    """¿dst ya tiene el contenido de src? Por tamaño y fecha; si la fecha difiere, compara los bytes (y deja la fecha igualada).
+    a_fondo: compara siempre los bytes (un disco que falla rompe el contenido sin tocar la fecha)."""
     try:
         a, b = src.stat(), dst.stat()
     except FileNotFoundError:
         return False
     if a.st_size != b.st_size:
         return False
-    if a.st_mtime_ns == b.st_mtime_ns:
+    if a.st_mtime_ns == b.st_mtime_ns and not a_fondo:
         return True
     with open(src, "rb") as f, open(dst, "rb") as g:
         while True:
@@ -536,11 +537,12 @@ def cmd_todo_actualizar(a):
         m.guardar()
         for rel in LOADER_ARCHIVOS:
             src = base / "nucleo" / rel
-            if not (archivos.get(rel, {}).get("grupo") == "nucleo" and _igual(src, juego / rel)):
+            if not (archivos.get(rel, {}).get("grupo") == "nucleo" and _igual(src, juego / rel, a.a_fondo)):
                 m.copiar(rel, src, "nucleo")
+                cambiados += 1
         total, ultimo = len(nuevos), -1
         for n, (rel, src) in enumerate(nuevos.items(), 1):
-            if not (archivos.get(rel, {}).get("grupo") == "parche" and _igual(src, juego / rel)):
+            if not (archivos.get(rel, {}).get("grupo") == "parche" and _igual(src, juego / rel, a.a_fondo)):
                 m.copiar(rel, src, "parche")
                 cambiados += 1
             pct = n * 100 // total
@@ -582,6 +584,8 @@ def main():
             p.add_argument("--sin-lutris", action="store_true")
         if nombre in ("carpeta-poner", "todo-instalar", "todo-actualizar", "mandos7-poner"):
             p.add_argument("carpeta")
+        if nombre == "todo-actualizar":
+            p.add_argument("--a-fondo", action="store_true", help="comparar el contenido de cada archivo y reponer los dañados")
         if nombre == "archivo-poner":
             p.add_argument("ruta")
             p.add_argument("archivo")

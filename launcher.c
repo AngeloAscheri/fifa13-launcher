@@ -5,9 +5,12 @@
  * Corre "<motor> comprobar" y, si el usuario elige actualizar, "<motor> actualizar". El motor contesta por stdout,
  * una orden por línea:
  *   LOCAL <v>   REMOTO <v>   NOVEDAD <texto>   TAMANO <bytes>
- *   ALDIA | NUEVA | SINRED | ERROR <texto>            (fin de "comprobar")
+ *   ALDIA | NUEVA | SINRED | TOPE <hora> | ERROR <texto>            (fin de "comprobar")
  *   AJUSTES auto|fijo <ancho> <alto> <calidad 0-3> <msaa 0|2|4> <vsync 0-2> <pantalla completa 0|1>   (al empezar "comprobar")
- *   PROGRESO <0-100> <texto>   LISTO   ERROR <texto>  (durante "actualizar")
+ *   PERFIL sano|roto|falta   COPIA <id> <texto>      (al empezar "comprobar" y después de arreglar el perfil)
+ *   PERFILOK <texto> | PERFILMAL <texto>              (durante "perfil:volver:<id>" y "perfil:nuevo", botón X, Perfil)
+ *   PROGRESO <0-100> <texto>   LISTO   ERROR <texto>  (durante "actualizar" y "reparar"; este además ARREGLADOS <n>)
+ *   INFORMEOK <texto> | INFORMEMAL <texto>          (durante "informe": deja un .zip en el Escritorio)
  * Gráficos (botón Y): al salir, si algo cambió, corre "<motor> ajustes:auto|fijo:<ancho>:<alto>:...", que lo escribe en fifasetup.ini.
  * Siempre termina con código 0: después de él, Lutris abre el juego pase lo que pase.
  * En Windows no hay Lutris: sin "--", usa <base>/bin/python/python.exe con motor.py (base = la carpeta de arriba de la del .exe) y al
@@ -138,6 +141,7 @@ static uint32_t ev_u32(const Evento *e, int off) { uint32_t v; memcpy(&v, e->raw
 /* ------------------------------------------------------------------ estado */
 enum { BUSCANDO, ALDIA, NUEVA, ACTUALIZANDO, LISTO, FALLO, SINRED };
 static int estado = BUSCANDO;
+static char tope[16] = "";    /* con el tope de Backblaze agotado, la hora en que se renueva */
 static char v_local[64] = "?", v_remoto[64] = "", texto_error[256] = "", texto_progreso[128] = "Preparando...";
 static char novedades[10][200];
 static int n_novedades = 0, progreso = 0;
@@ -157,6 +161,16 @@ static Ajustes aj, aj_ini;             /* lo elegido y lo que hay en el archivo 
 static int aj_hay = 0, en_ajustes = 0, aj_fila = 0;
 static struct { int w, h; } resol[64];
 static int n_resol = 0, pant_w = 0, pant_h = 0, en_gamescope = 0;
+
+/* perfil del juego: copias guardadas por el motor. pf_paso: 0 elegir, 1 confirmar, 2 trabajando, 3 resultado */
+static struct { char id[24], texto[150]; } copias[8];
+static int n_copias = 0, pf_hay = 0, pf_roto = 0, pf_falta = 0, pf_paso = 0, pf_fila = 0, en_perfil = 0, pf_bien = 0;
+static char pf_texto[200] = "";
+
+/* ayuda (botón X): perfil, reparar e informe. ay_paso: 0 lista, 1 confirmar reparar, 2 armando el informe, 3 resultado */
+enum { AY_PERFIL, AY_REPARAR, AY_INFORME };
+static int en_ayuda = 0, ay_paso = 0, ay_fila = 0, ay_bien = 0, reparando = 0, arreglados = 0;
+static char ay_texto[200] = "";
 
 static void cambiar(int e) { estado = e; t_estado = ahora(); }
 
@@ -239,6 +253,22 @@ static void motor_linea(char *l) {
         a.autom = !strcmp(modo, "auto");
         aj_ini = aj = a; aj_hay = 1;
     }
+    else if (!strncmp(l, "PERFIL ", 7)) { pf_hay = 1; pf_roto = !strcmp(l + 7, "roto"); pf_falta = !strcmp(l + 7, "falta"); n_copias = 0; }
+    else if (!strncmp(l, "COPIA ", 6) && n_copias < 8) {
+        char *esp = strchr(l + 6, ' ');
+        if (esp) { *esp = 0; copiar(copias[n_copias].id, 24, l + 6); copiar(copias[n_copias++].texto, 150, esp + 1); }
+    }
+    else if (!strncmp(l, "PERFILOK", 8) || !strncmp(l, "PERFILMAL", 9)) {
+        pf_bien = l[6] == 'O';
+        copiar(pf_texto, sizeof pf_texto, strchr(l, ' ') ? strchr(l, ' ') + 1 : "");
+        pf_paso = 3;
+    }
+    else if (!strncmp(l, "INFORMEOK", 9) || !strncmp(l, "INFORMEMAL", 10)) {
+        ay_bien = l[7] == 'O';
+        copiar(ay_texto, sizeof ay_texto, strchr(l, ' ') ? strchr(l, ' ') + 1 : "");
+        ay_paso = 3;
+    }
+    else if (!strncmp(l, "ARREGLADOS ", 11)) arreglados = atoi(l + 11);
     else if (!strncmp(l, "LOCAL ", 6)) { copiar(v_local, sizeof v_local, l + 6); primera = !strcmp(v_local, "?"); }
     else if (!strncmp(l, "REMOTO ", 7)) copiar(v_remoto, sizeof v_remoto, l + 7);
     else if (!strncmp(l, "NOVEDAD ", 8) && n_novedades < 10) copiar(novedades[n_novedades++], 200, l + 8);
@@ -246,6 +276,7 @@ static void motor_linea(char *l) {
     else if (!strcmp(l, "ALDIA")) cambiar(ALDIA);
     else if (!strcmp(l, "NUEVA")) cambiar(NUEVA);
     else if (!strcmp(l, "SINRED")) cambiar(SINRED);
+    else if (!strncmp(l, "TOPE ", 5)) { copiar(tope, sizeof tope, l + 5); cambiar(SINRED); }      /* Backblaze: se agotó la descarga del día */
     else if (!strcmp(l, "LISTO")) cambiar(LISTO);
     else if (!strncmp(l, "ERROR", 5)) { copiar(texto_error, sizeof texto_error, l[5] ? l + 6 : "error desconocido"); cambiar(FALLO); }
     else if (!strncmp(l, "PROGRESO ", 9)) {
@@ -277,7 +308,9 @@ static void motor_leer(void) {
         if (n == 0) {   /* el motor terminó */
             motor_cerrar();
             if (estado == BUSCANDO) { copiar(texto_error, sizeof texto_error, "el motor terminó sin contestar"); cambiar(FALLO); }
-            if (estado == ACTUALIZANDO) { copiar(texto_error, sizeof texto_error, "la actualización se cortó"); cambiar(FALLO); }
+            if (pf_paso == 2) { pf_bien = 0; copiar(pf_texto, sizeof pf_texto, "se cortó"); pf_paso = 3; }
+            if (ay_paso == 2) { ay_bien = 0; copiar(ay_texto, sizeof ay_texto, "se cortó"); ay_paso = 3; }
+            if (estado == ACTUALIZANDO) { copiar(texto_error, sizeof texto_error, reparando ? "la reparación se cortó" : "la actualización se cortó"); cambiar(FALLO); }
         }
         return;   /* EAGAIN: nada más por ahora */
     }
@@ -380,7 +413,7 @@ static int mover(const int *v, int n, int actual, int d) {
 }
 
 static void ajuste_mover(int d) {
-    static const int NIVELES[] = {0, 1, 2, 3}, MSAA[] = {0, 2, 4};
+    static const int NIVELES[] = {0, 1, 2, 3}, MSAA[] = {0, 2, 4}, VSYNC[] = {0, 1, 2};
     switch (aj_fila) {
     case F_RESOL: {
         if (en_gamescope) { if (pant_w) aj.autom = 1; break; }     /* otra resolución que la de gamescope da el error E0001 */
@@ -395,7 +428,7 @@ static void ajuste_mover(int d) {
     }
     case F_CALIDAD: aj.calidad = mover(NIVELES, 4, aj.calidad, d); break;
     case F_MSAA: aj.msaa = mover(MSAA, 3, aj.msaa, d); break;
-    case F_VSYNC: aj.vsync = d < 0 ? 0 : aj_ini.vsync ? aj_ini.vsync : 1; break;    /* 2 = la mitad de los Hz (lo pone el juego en 120 Hz) */
+    case F_VSYNC: aj.vsync = mover(VSYNC, 3, aj.vsync, d); break;                    /* 2 = la mitad de los Hz de la pantalla */
     case F_PANTALLA: if (!en_gamescope) aj.completa = d > 0; break;
     }
 }
@@ -434,7 +467,7 @@ static void dibujar_ajustes(double cx, double by) {
     else snprintf(v[F_RESOL], 96, "%d x %d", aj.w, aj.h);
     copiar(v[F_CALIDAD], 96, CALIDAD[aj.calidad & 3]);
     if (aj.msaa) snprintf(v[F_MSAA], 96, "%dx", aj.msaa); else copiar(v[F_MSAA], 96, "No");
-    copiar(v[F_VSYNC], 96, aj.vsync ? "Sí" : "No");
+    copiar(v[F_VSYNC], 96, aj.vsync == 2 ? "Sí, a la mitad" : aj.vsync ? "Sí" : "No");
     copiar(v[F_PANTALLA], 96, aj.completa ? "Completa" : "Ventana");
     double x = W * 0.18, w = W * 0.64, y = H * 0.33, alto = 84 * U;
     for (int i = 0; i < N_FILAS; i++, y += alto) {
@@ -449,10 +482,90 @@ static void dibujar_ajustes(double cx, double by) {
     }
     const char *nota = en_gamescope && (aj_fila == F_RESOL || aj_fila == F_PANTALLA)
         ? "En el modo juego, la resolución se cambia desde Steam: Propiedades, Resolución del juego"
+        : aj_fila == F_VSYNC && aj.vsync == 2 ? "Para PCs lentas: 30 cuadros por segundo en una pantalla de 60 Hz"
         : aj_fila == F_VSYNC ? "Conviene dejarla en Sí: evita cortes en la imagen"
         : "Se aplica al abrir el juego";
     texto(nota, cx, y + 26 * U, 32 * U, 0, 0xB8D8C0, 1, 255);
     boton(cx - 100 * U, by, "B", 0xC0392B, "Volver");
+}
+
+static void dibujar_perfil(double cx, double by) {
+    double x = W * 0.18, w = W * 0.64, y = H * 0.37, alto = 70 * U;
+    if (pf_paso == 2) { texto("Un momento...", cx, H * 0.45, 52 * U, 0, 0xFFFFFF, 1, 255); return; }
+    if (pf_paso == 3) {
+        texto(pf_bien ? "¡Listo!" : "No se pudo", cx, H * 0.40, 60 * U, 1, pf_bien ? 0x7CE38B : 0xF5866B, 1, 255);
+        texto(pf_texto, cx, H * 0.40 + 100 * U, 38 * U, 0, 0xFFFFFF, 1, 255);
+        boton(cx - 120 * U, by, "A", 0x27AE60, "Seguir");
+        return;
+    }
+    if (pf_paso == 1) {
+        texto(pf_fila < n_copias ? "¿Volver a este perfil?" : "¿Empezar con un perfil nuevo?", cx, H * 0.36, 56 * U, 1, 0xFFFFFF, 1, 255);
+        if (pf_fila < n_copias) texto(copias[pf_fila].texto, cx, H * 0.36 + 90 * U, 38 * U, 0, 0x7CE38B, 1, 255);
+        else texto("Vas a tener que elegir de nuevo los controles y las opciones", cx, H * 0.36 + 90 * U, 38 * U, 0, 0xF5C26B, 1, 255);
+        texto("El perfil que tenés ahora no se borra: queda guardado aparte.", cx, H * 0.36 + 170 * U, 34 * U, 0, 0xB8D8C0, 1, 255);
+        texto("Las carreras y los torneos no se tocan.", cx, H * 0.36 + 220 * U, 34 * U, 0, 0xB8D8C0, 1, 255);
+        boton(cx - 220 * U, by, "A", 0x27AE60, "Sí");
+        boton(cx + 60 * U, by, "B", 0xC0392B, "No");
+        return;
+    }
+    texto(pf_roto ? "Tu perfil está dañado. Elegí con cuál seguir:" : pf_falta ? "No hay ningún perfil en el juego. Podés recuperar uno:" : "Tu perfil está bien. Si el juego dice que está dañado, elegí:",
+          cx, H * 0.305, 36 * U, 0, pf_roto ? 0xF5C26B : 0xB8D8C0, 1, 255);
+    for (int i = 0; i <= n_copias; i++, y += alto) {
+        int sel = i == pf_fila;
+        if (sel) caja(x, y, w, alto - 8 * U, 0x27AE60, 120);
+        texto(i < n_copias ? "Volver a" : "Empezar con un perfil nuevo", x + 30 * U, y + 9 * U, 36 * U, sel, 0xFFFFFF, 0, 255);
+        if (i < n_copias) texto(copias[i].texto, x + 210 * U, y + 9 * U, 36 * U, sel, 0xFFFFFF, 0, 255);
+    }
+    boton(cx - 260 * U, by, "A", 0x27AE60, "Elegir");
+    boton(cx + 40 * U, by, "B", 0xC0392B, "Volver");
+}
+
+static int ayuda_se_puede(void) { return !motor_abierto() && estado != BUSCANDO && estado != ACTUALIZANDO && estado != LISTO; }
+
+/* las opciones que tienen sentido ahora: si todavía no se instaló, solo el informe */
+static int ayuda_filas(int *v) {
+    int n = 0;
+    if (pf_hay && !primera) v[n++] = AY_PERFIL;
+    if (!primera) v[n++] = AY_REPARAR;
+    v[n++] = AY_INFORME;
+    return n;
+}
+
+static void dibujar_ayuda(double cx, double by) {
+    static const char *NOMBRE[] = {"Perfil del juego", "Reparar el parche", "Armar un informe de errores"};
+    static const char *NOTA[] = {"Si el juego dice que tu perfil está dañado", "Si algo se ve mal, falta o el juego se cierra solo",
+                                 "Un archivo para mandarle a quien te pasó el parche"};
+    if (ay_paso == 1) {
+        texto("¿Reparar el parche?", cx, H * 0.36, 56 * U, 1, 0xFFFFFF, 1, 255);
+        texto("Revisa todos los archivos del parche y vuelve a bajar los que estén dañados.", cx, H * 0.36 + 100 * U, 36 * U, 0, 0xFFFFFF, 1, 255);
+        texto("Puede tardar varios minutos. Las carreras, los torneos y el perfil no se tocan.", cx, H * 0.36 + 160 * U, 34 * U, 0, 0xB8D8C0, 1, 255);
+        if (v_remoto[0] && strcmp(v_remoto, v_local))
+            texto("De paso, te deja la última versión.", cx, H * 0.36 + 212 * U, 34 * U, 0, 0xB8D8C0, 1, 255);
+        boton(cx - 220 * U, by, "A", 0x27AE60, "Sí");
+        boton(cx + 60 * U, by, "B", 0xC0392B, "No");
+        return;
+    }
+    if (ay_paso == 2) { texto("Armando el informe...", cx, H * 0.45, 52 * U, 0, 0xFFFFFF, 1, 255); return; }
+    if (ay_paso == 3) {
+        texto(ay_bien ? "¡Listo! Ya está el informe" : "No se pudo armar el informe", cx, H * 0.36, 56 * U, 1, ay_bien ? 0x7CE38B : 0xF5866B, 1, 255);
+        texto(ay_texto, cx, H * 0.36 + 100 * U, 40 * U, 0, 0xFFFFFF, 1, 255);
+        if (ay_bien) {
+            texto("Mandale ese archivo a quien te pasó el parche y contale qué estabas haciendo.", cx, H * 0.36 + 180 * U, 34 * U, 0, 0xB8D8C0, 1, 255);
+            texto("No lleva tu nombre de usuario ni contraseñas.", cx, H * 0.36 + 230 * U, 34 * U, 0, 0xB8D8C0, 1, 255);
+        }
+        boton(cx - 120 * U, by, "A", 0x27AE60, "Seguir");
+        return;
+    }
+    int v[3], n = ayuda_filas(v);
+    double x = W * 0.18, w = W * 0.64, y = H * 0.33, alto = 130 * U;
+    for (int i = 0; i < n; i++, y += alto) {
+        int sel = i == ay_fila;
+        if (sel) caja(x, y, w, alto - 12 * U, 0x27AE60, 120);
+        texto(NOMBRE[v[i]], x + 30 * U, y + 12 * U, 42 * U, sel, 0xFFFFFF, 0, 255);
+        texto(NOTA[v[i]], x + 30 * U, y + 66 * U, 32 * U, 0, sel ? 0xFFFFFF : 0xB8D8C0, 0, 255);
+    }
+    boton(cx - 260 * U, by, "A", 0x27AE60, "Elegir");
+    boton(cx + 40 * U, by, "B", 0xC0392B, "Volver");
 }
 
 static void dibujar(void) {
@@ -465,10 +578,15 @@ static void dibujar(void) {
     texto("FIFA 13 Históricos", cx, H * 0.12, 92 * U, 1, 0xFFFFFF, 1, 255);
     if (primera) linea[0] = 0;
     else snprintf(linea, sizeof linea, "Versión instalada: %s", strcmp(v_local, "?") ? v_local : "sin registrar");
-    if (!en_ajustes) texto(linea, cx, H * 0.12 + 120 * U, 36 * U, 0, 0xB8D8C0, 1, 255);
+    if (!en_ajustes && !en_perfil && !en_ayuda) texto(linea, cx, H * 0.12 + 120 * U, 36 * U, 0, 0xB8D8C0, 1, 255);
     double y = H * 0.40;
     double by = H - 140 * U;
     if (en_ajustes) { texto("Gráficos", cx, H * 0.12 + 122 * U, 52 * U, 1, 0x7CE38B, 1, 255); dibujar_ajustes(cx, by); S.RenderPresent(ren); return; }
+    if (en_perfil) { texto("Perfil", cx, H * 0.12 + 122 * U, 52 * U, 1, 0x7CE38B, 1, 255); dibujar_perfil(cx, by); S.RenderPresent(ren); return; }
+    if (en_ayuda) { texto("Ayuda", cx, H * 0.12 + 122 * U, 52 * U, 1, 0x7CE38B, 1, 255); dibujar_ayuda(cx, by); S.RenderPresent(ren); return; }
+    if (ayuda_se_puede()) boton(W - 330 * U, 110 * U, "X", 0x2E6FD0, "Ayuda");
+    if (pf_roto && ayuda_se_puede())
+        texto("Tu perfil del juego está dañado: apretá X para arreglarlo", cx, by - 90 * U, 40 * U, 1, 0xF5C26B, 1, 255);
     if (aj_hay && estado != ACTUALIZANDO && estado != LISTO)
         boton(W - 330 * U, 40 * U, "Y", 0xD4A017, "Gráficos");
     switch (estado) {
@@ -481,9 +599,12 @@ static void dibujar(void) {
     }
     case ALDIA: case SINRED: {
         int quedan = 3 - (int)t; if (quedan < 1) quedan = 1;
-        texto(estado == ALDIA ? "Tenés la última versión" : primera ? "Sin conexión: hace falta internet para instalar" : "Sin conexión: se abre la versión que tenés",
+        texto(estado == ALDIA ? "Tenés la última versión" : tope[0] ? primera ? "Se agotó la descarga gratis de hoy" : "Hoy no se pueden buscar actualizaciones"
+              : primera ? "Sin conexión: hace falta internet para instalar" : "Sin conexión: se abre la versión que tenés",
               cx, y, 56 * U, 1, estado == ALDIA ? 0x7CE38B : 0xF5C26B, 1, 255);
-        if (primera) copiar(linea, sizeof linea, "Volvé a abrirlo cuando tengas conexión");
+        if (primera && tope[0]) snprintf(linea, sizeof linea, "Volvé a abrirlo después de las %s", tope);
+        else if (primera) copiar(linea, sizeof linea, "Volvé a abrirlo cuando tengas conexión");
+        else if (pf_roto) copiar(linea, sizeof linea, "");
         else snprintf(linea, sizeof linea, "El juego arranca en %d...", quedan);
         texto(linea, cx, y + 100 * U, 42 * U, 0, 0xFFFFFF, 1, 220);
         boton(cx - 160 * U, by, "A", 0x27AE60, primera ? "Cerrar" : "Jugar ahora");
@@ -512,7 +633,8 @@ static void dibujar(void) {
         break;
     }
     case ACTUALIZANDO: {
-        snprintf(linea, sizeof linea, primera ? "Instalando el parche" : "Actualizando a %s", v_remoto);
+        if (reparando) copiar(linea, sizeof linea, "Reparando el parche");
+        else snprintf(linea, sizeof linea, primera ? "Instalando el parche" : "Actualizando a %s", v_remoto);
         texto(linea, cx, y - 40 * U, 56 * U, 1, 0xFFFFFF, 1, 255);
         double bw = W * 0.6, bh = 34 * U, bx = cx - bw / 2, byy = y + 70 * U;
         caja(bx, byy, bw, bh, 0xFFFFFF, 40);
@@ -523,12 +645,14 @@ static void dibujar(void) {
         break;
     }
     case LISTO:
-        snprintf(linea, sizeof linea, "¡Listo! Ya tenés la %s", v_remoto[0] ? v_remoto : v_local);
+        if (!reparando) snprintf(linea, sizeof linea, "¡Listo! Ya tenés la %s", v_remoto[0] ? v_remoto : v_local);
+        else if (!arreglados) copiar(linea, sizeof linea, "Revisado: los archivos del parche están bien");
+        else snprintf(linea, sizeof linea, arreglados == 1 ? "¡Listo! Se arregló 1 archivo" : "¡Listo! Se arreglaron %d archivos", arreglados);
         texto(linea, cx, y, 60 * U, 1, 0x7CE38B, 1, 255);
         texto("Abriendo el juego...", cx, y + 100 * U, 42 * U, 0, 0xFFFFFF, 1, 220);
         break;
     case FALLO:
-        texto(primera ? "No se pudo instalar" : "No se pudo actualizar", cx, y - 20 * U, 60 * U, 1, 0xF5866B, 1, 255);
+        texto(primera ? "No se pudo instalar" : reparando ? "No se pudo reparar" : "No se pudo actualizar", cx, y - 20 * U, 60 * U, 1, 0xF5866B, 1, 255);
         texto(texto_error, cx, y + 80 * U, 34 * U, 0, 0xFFFFFF, 1, 230);
         texto(primera ? "Volvé a abrir FIFA 13 Historicos para probar de nuevo: sigue desde donde quedó."
                       : "Se abre la versión que tenés. Probá de nuevo la próxima vez.", cx, y + 140 * U, 34 * U, 0, 0xB8D8C0, 1, 230);
@@ -539,7 +663,7 @@ static void dibujar(void) {
 }
 
 /* ------------------------------------------------------------------ main */
-enum { NADA, ACEPTAR, VOLVER, GRAFICOS, ARRIBA, ABAJO, IZQUIERDA, DERECHA };
+enum { NADA, ACEPTAR, VOLVER, GRAFICOS, AYUDA, ARRIBA, ABAJO, IZQUIERDA, DERECHA };
 
 static int boton_de_evento(const Evento *e) {
     switch (e->type) {
@@ -547,6 +671,7 @@ static int boton_de_evento(const Evento *e) {
         uint8_t b = e->raw[12];
         if (b == 0 || b == 6) return ACEPTAR;            /* A, Start */
         if (b == 1 || b == 4) return VOLVER;             /* B, Back */
+        if (b == 2) return AYUDA;                        /* X */
         if (b == 3) return GRAFICOS;                     /* Y */
         if (b >= 11 && b <= 14) return ARRIBA + b - 11;  /* cruz: arriba, abajo, izquierda, derecha */
         return NADA;
@@ -568,6 +693,7 @@ static int boton_de_evento(const Evento *e) {
         int32_t sym; memcpy(&sym, e->raw + 20, 4);
         if (sym == 13 || sym == 32 || sym == 0x40000058) return ACEPTAR;   /* Enter, espacio, Enter del teclado numérico */
         if (sym == 'g' || sym == 'y') return GRAFICOS;
+        if (sym == 'p' || sym == 'x' || sym == 'h') return AYUDA;
         if (sym == 0x40000052) return ARRIBA;
         if (sym == 0x40000051) return ABAJO;
         if (sym == 0x40000050) return IZQUIERDA;
@@ -640,7 +766,7 @@ static int launcher(int argc, char **argv) {
             if (e.type == EV_JOYBUTTONDOWN && !hay_controller) {
                 /* mando sin mapeo de SDL (con mapeo llegan los dos eventos: se usa el de GameController) */
                 uint8_t jb = e.raw[12];
-                b = jb == 0 ? ACEPTAR : jb == 1 ? VOLVER : jb == 3 ? GRAFICOS : NADA;
+                b = jb == 0 ? ACEPTAR : jb == 1 ? VOLVER : jb == 2 ? AYUDA : jb == 3 ? GRAFICOS : NADA;
             }
             if (b == NADA) continue;
             if (e.type != EV_KEYDOWN) {       /* con Steam abierto llegan el mando real y su copia virtual: vale uno solo */
@@ -657,25 +783,67 @@ static int launcher(int argc, char **argv) {
                 else if (b == VOLVER || b == GRAFICOS || b == ACEPTAR) { en_ajustes = 0; t_estado = ahora(); }
                 continue;
             }
+            if (en_perfil) {
+                if (pf_paso == 0) {
+                    if (b == ARRIBA && pf_fila > 0) pf_fila--;
+                    else if (b == ABAJO && pf_fila < n_copias) pf_fila++;
+                    else if (b == ACEPTAR) pf_paso = 1;
+                    else if (b == VOLVER || b == AYUDA) { en_perfil = 0; en_ayuda = 1; }
+                } else if (pf_paso == 1) {
+                    if (b == VOLVER) pf_paso = 0;
+                    else if (b == ACEPTAR) {
+                        char o[64];
+                        if (pf_fila < n_copias) snprintf(o, sizeof o, "perfil:volver:%s", copias[pf_fila].id);
+                        else copiar(o, sizeof o, "perfil:nuevo");
+                        pf_paso = 2;
+                        motor_lanzar(o);
+                    }
+                } else if (pf_paso == 3 && !motor_abierto() && (b == ACEPTAR || b == VOLVER)) { en_perfil = pf_paso = 0; t_estado = ahora(); }
+                continue;
+            }
+            if (en_ayuda) {
+                int v[3], n = ayuda_filas(v);
+                if (ay_paso == 0) {
+                    if (b == ARRIBA && ay_fila > 0) ay_fila--;
+                    else if (b == ABAJO && ay_fila < n - 1) ay_fila++;
+                    else if (b == VOLVER || b == AYUDA) { en_ayuda = 0; t_estado = ahora(); }
+                    else if (b == ACEPTAR && v[ay_fila] == AY_PERFIL) { en_ayuda = 0; en_perfil = 1; pf_paso = pf_fila = 0; }
+                    else if (b == ACEPTAR && v[ay_fila] == AY_REPARAR) ay_paso = 1;
+                    else if (b == ACEPTAR) { ay_paso = 2; motor_lanzar("informe"); }
+                } else if (ay_paso == 1) {
+                    if (b == VOLVER) ay_paso = 0;
+                    else if (b == ACEPTAR) {
+                        en_ayuda = ay_paso = progreso = arreglados = 0; reparando = 1;
+                        copiar(texto_progreso, sizeof texto_progreso, "Preparando...");
+                        cambiar(ACTUALIZANDO); motor_lanzar("reparar");
+                    }
+                } else if (ay_paso == 3 && !motor_abierto() && (b == ACEPTAR || b == VOLVER)) { en_ayuda = ay_paso = 0; t_estado = ahora(); }
+                continue;
+            }
+            if (b == AYUDA && ayuda_se_puede()) {      /* con el perfil roto, derecho a arreglarlo */
+                ay_paso = ay_fila = pf_paso = pf_fila = 0;
+                if (pf_roto) en_perfil = 1; else en_ayuda = 1;
+                continue;
+            }
             if (b == GRAFICOS && aj_hay && estado != ACTUALIZANDO && estado != LISTO) { en_ajustes = 1; continue; }
             if (b != ACEPTAR && b != VOLVER) continue;
             switch (estado) {
             case BUSCANDO: if (b == VOLVER) salir = 1; break;
             case ALDIA: case SINRED: case FALLO: case LISTO: salir = 1; break;
             case NUEVA:
-                if (b == ACEPTAR) { progreso = 0; copiar(texto_progreso, sizeof texto_progreso, "Preparando..."); cambiar(ACTUALIZANDO); motor_lanzar("actualizar"); }
+                if (b == ACEPTAR) { progreso = reparando = 0; copiar(texto_progreso, sizeof texto_progreso, "Preparando..."); cambiar(ACTUALIZANDO); motor_lanzar("actualizar"); }
                 else salir = 1;
                 break;
             case ACTUALIZANDO: break;   /* no se corta a mitad de camino */
             }
         }
         motor_leer();
-        double t = en_ajustes ? 0 : ahora() - t_estado;       /* con los gráficos abiertos no corre la cuenta */
-        if ((estado == ALDIA || estado == SINRED) && t > (primera ? 8 : 3)) salir = 1;
-        if (estado == LISTO && t > 2.5) salir = 1;
+        double t = en_ajustes || en_perfil || en_ayuda ? 0 : ahora() - t_estado;       /* con los gráficos abiertos no corre la cuenta */
+        if ((estado == ALDIA || estado == SINRED) && t > (primera ? 8 : pf_roto ? 20 : 3)) salir = 1;
+        if (estado == LISTO && t > (reparando ? 5 : 2.5)) salir = 1;
         if (estado == NUEVA && primera) { progreso = 0; copiar(texto_progreso, sizeof texto_progreso, "Preparando..."); cambiar(ACTUALIZANDO); motor_lanzar("actualizar"); }
         if (estado == FALLO && t > 15 && !primera) salir = 1;
-        if (estado == BUSCANDO && t > 40) { copiar(texto_error, sizeof texto_error, "no contestó a tiempo"); cambiar(SINRED); }
+        if (estado == BUSCANDO && t > 18) { copiar(texto_error, sizeof texto_error, "no contestó a tiempo"); cambiar(SINRED); }
         dibujar();
         S.Delay(8);
     }

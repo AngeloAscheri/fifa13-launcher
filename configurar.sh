@@ -13,7 +13,7 @@ done
 chmod 700 "$B/config"; chmod 600 "$B/config/"*
 echo "1/4 Copiando el launcher a $B/bin..."
 mkdir -p "$B/bin"
-for f in fifa13-launcher motor.py arranque.sh instalador.py restic configurar.sh; do
+for f in fifa13-launcher motor.py arranque.sh abrir.sh instalador.py restic configurar.sh; do
   if [ ! "$AQUI/$f" -ef "$B/bin/$f" ]; then install -m755 "$AQUI/$f" "$B/bin/$f.nuevo"; mv -f "$B/bin/$f.nuevo" "$B/bin/$f"; fi
 done
 echo "2/4 Armando el espejo con lo que ya está instalado (para no bajar 8 GB de nuevo)..."

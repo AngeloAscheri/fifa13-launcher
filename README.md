@@ -23,7 +23,7 @@ Con el FIFA 13 en Lutris, pegá esto en una terminal:
 curl -fsSL https://raw.githubusercontent.com/AngeloAscheri/fifa13-launcher/main/instalar.sh | bash
 ```
 
-Eso hace todo. Después abrí el juego como siempre.
+Se abre el launcher, baja el parche y después abre el juego. La próxima vez entrá como siempre, o desde **FIFA 13 Históricos** en el menú.
 
 ## Joysticks: ponelo en Steam
 
