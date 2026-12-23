@@ -17,7 +17,7 @@ main() {
   if [ -n "${FIFA13H_TERMINAL:-}" ] || [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then bash "$D/configurar.sh" < /dev/null; return; fi
   mkdir -p "$B/bin"
   for f in "$D"/*; do
-    [ -f "$f" ] || continue; f="${f##*/}"; [ "$f" != llaves.cif ] || continue
+    [ -f "$f" ] || continue; f="${f##*/}"
     install -m755 "$D/$f" "$B/bin/$f.nuevo"; mv -f "$B/bin/$f.nuevo" "$B/bin/$f"
   done
   local E="FIFA13-Historicos.desktop" A; A="${XDG_DATA_HOME:-$HOME/.local/share}/applications"; mkdir -p "$A"

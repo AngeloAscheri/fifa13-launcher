@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Motor del launcher de FIFA 13 Históricos: busca la última versión en Backblaze (restic) y la instala.
+"""Motor del launcher de FIFA 13 Históricos: busca la última versión publicada (restic, en Cloudflare R2) y la instala.
 
     motor.py comprobar      ¿hay versión nueva? (órdenes LOCAL/REMOTO/NOVEDAD/TAMANO + ALDIA|NUEVA|SINRED|ERROR)
     motor.py actualizar     baja lo que cambió e instala (PROGRESO n texto ... LISTO | ERROR texto)
@@ -18,7 +18,7 @@
 
 Todo vive en ~/.local/share/fifa13-historicos/ (BASE; en Windows, %LOCALAPPDATA%/fifa13-historicos):
     bin/       restic, fifa13-launcher, motor.py, arranque.sh (se actualizan solos con cada versión)
-    config/    b2.env y restic-clave (la llave de Backblaze y la contraseña del cifrado; nunca en el repo)
+    config/    b2.env y restic-clave (la llave del depósito y la contraseña del cifrado; nunca en el repo. El nombre quedó de Backblaze)
     perfiles/  copias/ (perfiles sanos, se guardan solas) y apartados/ (lo que se sacó al arreglar; nunca se borra)
     espejo/    la última versión bajada: espejo/fifa13-historicos/{parche,nucleo,mandos7,scripts,launcher,VERSION}
     instalada  la versión que quedó puesta en el juego
@@ -54,7 +54,7 @@ BIN, CFG, ESPEJO = BASE / "bin", BASE / "config", BASE / "espejo"
 RAIZ = ESPEJO / "fifa13-historicos"
 HOST = "fifa13-historicos"
 LOG = BASE / "motor.log"
-VERSION_LAUNCHER = 10          # subirla con cada cambio del launcher: una versión del parche con uno más viejo no lo pisa
+VERSION_LAUNCHER = 11          # subirla con cada cambio del launcher: una versión del parche con uno más viejo no lo pisa
 PARA_PERSONA = False          # configurar-windows: el avance en una línea de texto en vez de órdenes para el launcher
 
 
@@ -77,12 +77,12 @@ def orden(*partes):
     log("> " + linea)
 
 
+def leer_env(texto: str) -> dict:
+    return {k.strip(): v.strip() for k, _, v in (x.partition("=") for x in texto.splitlines() if "=" in x and not x.lstrip().startswith("#"))}
+
+
 def entorno() -> dict:
-    env = dict(os.environ)
-    for linea in (CFG / "b2.env").read_text().splitlines():
-        if "=" in linea and not linea.lstrip().startswith("#"):
-            k, v = linea.split("=", 1)
-            env[k.strip()] = v.strip()
+    env = dict(os.environ) | leer_env((CFG / "b2.env").read_text())
     env["RESTIC_PASSWORD_FILE"] = str(CFG / "restic-clave")
     env["RESTIC_CACHE_DIR"] = str(BASE / "cache")
     env.pop("LD_PRELOAD", None)      # el overlay de Steam no tiene nada que hacer en restic ni en python
@@ -184,7 +184,7 @@ def ultima() -> dict:
     try:
         r = correr([restic(), "snapshots", "--json", "--host", HOST, "--no-lock"], timeout=15)
     except subprocess.TimeoutExpired:
-        raise ConnectionError("Backblaze no contestó")
+        raise ConnectionError("el servidor no contestó")
     if r.returncode != 0:
         log(r.stderr)
         if sin_red(r.stderr):
@@ -408,6 +408,7 @@ def cmd_perfil(que: str):
 
 def cmd_comprobar():
     limpiar_viejos()
+    cambiar_deposito()
     sin_fifaconfig()
     orden_ajustes()
     orden_perfil()
@@ -459,7 +460,7 @@ def cmd_comprobar():
 
 def restaurar(s: dict, a_fondo: bool = False) -> list[str]:
     # a_fondo: restic lee entero cada archivo del espejo y baja solo los pedazos que no coinciden
-    # --no-lock: las llaves de solo lectura (las de los amigos) no pueden escribir el bloqueo en Backblaze
+    # --no-lock: las llaves de solo lectura (las de los amigos) no pueden escribir el bloqueo en el depósito
     args = [restic(), "restore", "--no-lock", s["id"], "--target", str(ESPEJO), "--overwrite", "always" if a_fondo else "if-changed", "--delete", "--json"]
     return args + ["--exclude-xattr", "*"] if WINDOWS else args      # los de SELinux no existen en NTFS
 
@@ -550,6 +551,11 @@ def descifrar_llaves(cif: dict, codigo: str) -> dict | None:
     return json.loads(bytes(a ^ b for a, b in zip(datos, k[32:])))
 
 
+def escribir_privado(f: Path, texto: str):
+    with os.fdopen(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", newline="\n") as h:
+        h.write(texto)
+
+
 def cmd_llaves() -> int:
     cif = json.loads((Path(__file__).resolve().parent / "llaves.cif").read_text())
     llaves = descifrar_llaves(cif, cif["codigo"])
@@ -558,10 +564,37 @@ def cmd_llaves() -> int:
         return 1
     CFG.mkdir(parents=True, exist_ok=True)
     for f in ("b2.env", "restic-clave"):
-        fd = os.open(CFG / f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", newline="\n") as h:
-            h.write(llaves[f])
+        escribir_privado(CFG / f, llaves[f])
     return 0
+
+
+def cambiar_deposito():
+    """Pase de Backblaze a Cloudflare R2 (2026-12-23): cada versión trae en bin/ un llaves.cif con las llaves de lectura vigentes. Si esta PC
+    todavía apunta a Backblaze y el depósito nuevo contesta y tiene versiones, se cambian; si no, queda como estaba y se prueba la próxima vez."""
+    cif = Path(__file__).resolve().parent / "llaves.cif"
+    try:
+        if not cif.exists() or not leer_env((CFG / "b2.env").read_text()).get("RESTIC_REPOSITORY", "").startswith("b2:"):
+            return
+        datos = json.loads(cif.read_text())
+        llaves = descifrar_llaves(datos, datos["codigo"])
+        nuevo = leer_env(llaves["b2.env"]) if llaves else {}
+        if not nuevo.get("RESTIC_REPOSITORY", "").startswith("s3:"):
+            return
+        clave = CFG / "restic-clave.nuevo"
+        escribir_privado(clave, llaves["restic-clave"])
+        env = entorno() | nuevo | {"RESTIC_PASSWORD_FILE": str(clave)}
+        r = subprocess.run([restic(), "snapshots", "--json", "--host", HOST, "--no-lock"], env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0 or not json.loads(r.stdout or "[]"):
+            log("depósito nuevo: todavía no contesta; sigue el de antes. " + r.stderr[-300:])
+            return
+        escribir_privado(CFG / "b2.env.nuevo", llaves["b2.env"])
+        os.replace(clave, CFG / "restic-clave")
+        os.replace(CFG / "b2.env.nuevo", CFG / "b2.env")
+        log("depósito: de Backblaze a Cloudflare R2")
+    except Exception as e:  # noqa: BLE001     nunca frena al launcher
+        log(f"depósito nuevo: {e!r}")
 
 
 # ---------------------------------------------------------------- encontrar el juego (instalador de Windows)
@@ -661,6 +694,7 @@ def cmd_actualizar(a_fondo: bool = False):
         return 1
     try:
         orden("PROGRESO", 0, "Buscando la última versión...")
+        cambiar_deposito()
         s = ultima()
         orden("REMOTO", s["version"])
         primera_vez()
@@ -1127,7 +1161,7 @@ def cmd_estado():
         s = ultima()
         print(f"Última publicada: {s['version']} ({s['time'][:16].replace('T', ' ')})")
     except Exception as e:  # noqa: BLE001
-        print(f"No se pudo consultar Backblaze: {e}")
+        print(f"No se pudo consultar el servidor: {e}")
 
 
 def cmd_lanzable() -> int:

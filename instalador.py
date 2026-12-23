@@ -391,11 +391,11 @@ def cmd_carpeta_poner(a):
     juego = resolver_juego(a.juego)
     m = Manifest(juego)
     base = Path(a.carpeta)
-    for f in sorted(base.rglob("2dheads*.bh")):      # índices de las fotos de FIFA 13 sin los jugadores borrados (build.indice_fotos)
+    for f in [*sorted(base.rglob("2dheads*.bh")), *base.glob("data3.bh")]:      # índices de FIFA 13 sin lo borrado (build.indice_fotos)
         rel = f.relative_to(base).as_posix()
         orig = juego / BACKUP / rel if m.data["archivos"].get(rel, {}).get("respaldado") else juego / rel
         if not orig.exists() or not bh_es_parte(f.read_bytes(), orig.read_bytes()):
-            sys.exit(f"{rel}: las fotos de este juego no son las de FIFA 13 1.7 original (¿otro parche?): no se instala nada")
+            sys.exit(f"{rel}: los archivos de este juego no son los de FIFA 13 1.7 original (¿otro parche?): no se instala nada")
     n = 0
     for f in sorted(base.rglob("*")):
         if f.is_file():
